@@ -39,7 +39,7 @@ export interface JourneyMap {
   income: (unlocked: ReadonlySet<string>, playSeconds: number, levels: Levels) => number;
   /** What its staff take a second, without the one-offs: what it earns in the background once the hero has moved on. */
   steady: (unlocked: ReadonlySet<string>, levels: Levels) => number;
-  /** The pad that ends the town's tutorial (its first helper at the counter): rush jobs come only after it. */
+  /** The pad that ends the town's tutorial (a helper: the car wash's second, the fuel attendant; elsewhere the first at the counter): rush jobs come only after it. */
   tutorial: string;
   /** Upgrades bought during the tutorial too (not on the first map: a player new to the game follows it pad to pad). */
   upgradesInTutorial: boolean;
@@ -327,7 +327,7 @@ export function gameJourney(roadside: TownDef, willowbrook: TownDef, starlight: 
       town: roadside,
       income: wash,
       steady: (u, levels) => incomePerSecond(roadside.pads, u, { ...DEFAULT_PACING, playerEffort: 0 }, 0, levels) * STORED_RATE.roadside,
-      tutorial: 'washer',
+      tutorial: 'attendant',
       upgradesInTutorial: false,
       upgradeSpend: KEEN.roadside.upgradeSpend,
       contracts: 'board',

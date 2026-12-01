@@ -116,7 +116,7 @@ describe('the side buttons', () => {
     state.playSeconds = 9999;
     state.unlocked = ['booth', 'carousel'];
     expect(sideButtonOpen(state, 'missions')).toBe(false);
-    state.towns.roadside = { ...newGame(), unlocked: ['bay1', 'washer', 'mart', 'bay2'] } as never;
+    state.towns.roadside = { ...newGame(), unlocked: ['bay1', 'washer', 'mart', 'bay2', 'attendant'] } as never;
     expect(sideButtonOpen(state, 'missions')).toBe(true);
     expect(sideButtonOpen(state, 'calendar')).toBe(true);
   });

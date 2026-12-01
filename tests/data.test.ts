@@ -17,10 +17,12 @@ describe('roadside pads.json', () => {
     expect(ROADSIDE.pads.at(-1)).toMatchObject({ id: 'truck', afterGoals: true, effects: { travel: 'willowbrook' } });
   });
 
-  it('the fuel pump comes in the first ten minutes, before the first washer', () => {
+  it('the first washer comes right after the till, in the first minute; then the second bay and the fuel pump', () => {
     const at = (id: string) => padIds.indexOf(id);
+    // Live stats: players left during three minutes of the same wash-and-collect loop before the first helper.
+    expect(padIds.slice(0, 5)).toEqual(['bay1', 'register', 'washer', 'bay2', 'pump1']);
+    expect(ROADSIDE.pads[at('washer')]!.targetMinute).toBeLessThanOrEqual(1);
     expect(ROADSIDE.pads[at('pump1')]!.targetMinute).toBeLessThan(10);
-    expect(at('pump1')).toBeLessThan(at('washer'));
     expect(at('attendant')).toBeGreaterThan(at('pump1'));
     expect(at('pump2')).toBeGreaterThan(at('pump1'));
   });
@@ -139,8 +141,8 @@ describe('contracts.json and goals.json', () => {
       // Cars washed and rush jobs done (both offered all through the town, so neither can hold up the land), combos, contracts.
       if (goal.count) expect(['carWashes', 'jobs', 'combo', 'contract']).toContain(goal.count);
     }
-    // The first steps are tiny, each done in the first few minutes: three washes, the pump, the first washer, a rush job.
-    expect(ROADSIDE.goals.goals.slice(0, 4).map((g) => g.id)).toEqual(['firstWashes', 'fuel', 'crew', 'rushJob']);
+    // The first steps are tiny, each done in the first few minutes: three washes, the first washer, the pump, a rush job.
+    expect(ROADSIDE.goals.goals.slice(0, 4).map((g) => g.id)).toEqual(['firstWashes', 'crew', 'fuel', 'rushJob']);
     for (const goal of ROADSIDE.goals.goals.slice(0, 4)) {
       if (goal.built) expect(padById(goal.built)!.targetMinute).toBeLessThan(3);
       expect(goal.goal ?? 1).toBeLessThanOrEqual(3);

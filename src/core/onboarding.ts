@@ -84,9 +84,12 @@ export function createOnboarding(deps: {
     // Shown while the next pad is at least four upgrades away: the first builds aren't held up by it.
     const saving = !pads.next || pads.next.owed >= 4 * upgradeCost;
     const upgrade = state.unlocked.includes('bay2') && upgradeAt && saving && state.cash >= upgradeCost;
+    const pile = cash.fullestPile();
     return {
       firstCar: first && (first.state === 'waiting' || first.state === 'entering') ? first.position : null,
-      pile: cash.fullestPile()?.at ?? null,
+      pile: pile?.at ?? null,
+      pileCash: pile?.cash ?? 0,
+      pileCap: cash.pileCap(),
       pad: pads.next,
       shelf: state.unlocked.includes('soap') ? (layout.pads.soap ?? null) : null,
       lowStation: low?.at ?? null,

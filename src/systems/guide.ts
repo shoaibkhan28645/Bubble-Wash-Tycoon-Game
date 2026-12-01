@@ -11,6 +11,10 @@ export interface GuideView {
   firstCar: Point | null;
   /** The fullest cash pile, if any has cash. */
   pile: Point | null;
+  /** How much cash that pile holds. */
+  pileCash?: number;
+  /** What a pile holds at most (cash over it is lost); infinite once a cashier minds the money. */
+  pileCap?: number;
   /** The next unlock pad and how much is still owed on it. */
   pad: { at: Point; owed: number } | null;
   shelf: Point | null;
@@ -38,10 +42,17 @@ export interface GuideStep {
   text: StringKey;
 }
 
-/** The tutorial ends once the first washer is hired (about minute 2.5: "automation, the hook"). */
+/**
+ * The pad that ends the tutorial: the fuel attendant, the second helper (about minute 3). The first washer comes
+ * in the first minute ("automation, the hook"); the hand goes on teaching the second bay and the pump after it.
+ */
+export const TUTORIAL_ENDS_WITH = 'attendant';
+
+/** The tutorial runs until the fuel attendant is hired. */
 export function tutorialActive(state: GameState): boolean {
   // (Hired in the car wash: for a hero who's moved on, that's among the towns left behind.)
-  return !state.unlocked.includes('washer') && !Object.values(state.towns).some((town) => town.unlocked.includes('washer'));
+  const done = (unlocked: readonly string[]) => unlocked.includes(TUTORIAL_ENDS_WITH);
+  return !done(state.unlocked) && !Object.values(state.towns).some((town) => done(town.unlocked));
 }
 
 /**
@@ -88,13 +99,19 @@ const WAITING_TEXT: Record<string, StringKey> = { bay: 'guideWash', pump: 'guide
  * After the tutorial, the hand still points at what holds the business up when nobody does it: a
  * station where someone's been kept waiting with nobody to serve them (a new station works only with
  * the hero there until its worker's hired, and one car stuck at the dryer holds up every bay behind
- * it), and a station running out of its supply (until a runner's hired). Both come after the
- * tutorial's over, untaught.
+ * it), a station running out of its supply (until a runner's hired), and the staff's takings on the
+ * cash pile (until a cashier's hired: first when the pile's nearly full, else once nothing else needs
+ * the hero and it would pay for the next pad or is half full). All come after the tutorial's over, untaught.
  */
 export function helpTarget(state: GameState, view: GuideView): GuideStep | null {
   // A pad that can be bought: the arrow shows it (buying takes a moment; else in a busy lot the hand would keep
   // the hero serving however much cash there was).
   if (view.pad && state.cash >= view.pad.owed) return null;
+  // The staff's takings, piling up at the till: picked up when they'd pay for the next pad, or before the pile's
+  // full and the rest is lost (live stats: players who hired their first helper stalled, cash sitting on the pile).
+  const pile = view.pile && pileWorthPicking(state, view) ? { at: view.pile, text: 'guideCash' as const } : null;
+  const pileFull = pile && (view.pileCash ?? 0) >= PILE_NEARLY_FULL * view.pileCap!;
+  if (pileFull) return pile;
   // Once, while saving for something big: the first upgrade (a new thing to try, just after the tutorial).
   if (!state.flags.includes('upgraded') && view.upgrade) return { at: view.upgrade, text: 'guideUpgrade' };
   if (view.waiting) return { at: view.waiting.at, text: WAITING_TEXT[view.waiting.kind] ?? 'guideWork' };
@@ -102,7 +119,21 @@ export function helpTarget(state: GameState, view: GuideView): GuideStep | null 
     if (view.carrying) return { at: view.lowStation, text: view.lowOnSoap ? 'guideSoapBay' : 'guideSupplyDrop' };
     if (view.shelf) return { at: view.shelf, text: view.lowOnSoap ? 'guideShelf' : 'guideSupplyShelf' };
   }
-  return null;
+  return pile;
+}
+
+/** A pile this full of what it holds at most is picked up before anything else. */
+const PILE_NEARLY_FULL = 0.8;
+
+/**
+ * A pile is worth the walk when it pays for the next pad (with the cash in hand) or is getting full. Not once a
+ * cashier minds the money (no cap): banking it is theirs.
+ */
+function pileWorthPicking(state: GameState, view: GuideView): boolean {
+  const cash = view.pileCash ?? 0;
+  if (cash <= 0 || view.pileCap === undefined || !Number.isFinite(view.pileCap)) return false;
+  if (view.pad && state.cash + cash >= view.pad.owed) return true;
+  return cash >= view.pileCap / 2;
 }
 
 /** The bouncing hand over the guide's target, with its few words above (kept on screen). */

@@ -54,7 +54,7 @@ export class CashSystem {
     // A whole set worn (and placed) together: everything in its town pays more (src/systems/perks.ts).
     amount = Math.round(amount * boostHere(this.state, 'setPay'));
     const current = this.state.piles[pileId] ?? 0;
-    const cap = this.unlimited() ? Number.POSITIVE_INFINITY : this.tuning.pileCap;
+    const cap = this.pileCap();
     this.state.piles[pileId] = Math.min(cap, current + amount);
     this.refresh(this.pile(pileId));
   }
@@ -64,14 +64,19 @@ export class CashSystem {
     return this.state.unlocked.includes('cashier') || town().pads.some((p) => p.effects.till && this.state.unlocked.includes(p.id));
   }
 
-  /** The pile holding the most cash, for the cashier to walk to. */
-  fullestPile(): { id: string; at: Point } | null {
+  /** What a pile holds at most: cash over it is lost (infinite once someone minds the money). */
+  pileCap(): number {
+    return this.unlimited() ? Number.POSITIVE_INFINITY : this.tuning.pileCap;
+  }
+
+  /** The pile holding the most cash, for the cashier to walk to, and how much it holds. */
+  fullestPile(): { id: string; at: Point; cash: number } | null {
     let best: Pile | null = null;
     for (const pile of this.piles.values()) {
       if ((this.state.piles[pile.id] ?? 0) <= 0) continue;
       if (!best || (this.state.piles[pile.id] ?? 0) > (this.state.piles[best.id] ?? 0)) best = pile;
     }
-    return best && { id: best.id, at: best.at };
+    return best && { id: best.id, at: best.at, cash: this.state.piles[best.id] ?? 0 };
   }
 
   /**

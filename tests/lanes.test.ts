@@ -262,7 +262,7 @@ describe('tutorial hand', () => {
   it('shows the first upgrade after the tutorial, while saving for the next pad, until one is bought', () => {
     const state = newGame();
     state.flags.push('washed', 'collected', 'supplied', 'fueled');
-    state.unlocked.push('washer');
+    state.unlocked.push('washer', 'attendant');
     state.cash = 30;
     expect(helpTarget(state, { ...view, upgrade: at(7), waiting: { at: at(8), kind: 'bay' } })).toEqual({ at: at(7), text: 'guideUpgrade' });
     state.flags.push('upgraded');
@@ -275,25 +275,27 @@ describe('tutorial hand', () => {
     }
   });
 
-  it('goes away once the first washer is hired', () => {
+  it('goes on past the first washer (the second bay and the pump), and away once the fuel attendant is hired', () => {
     const state = newGame();
-    state.unlocked.push('washer');
+    state.unlocked.push('register', 'washer');
+    expect(tutorialActive(state)).toBe(true);
+    state.unlocked.push('bay2', 'pump1', 'attendant');
     expect(tutorialActive(state)).toBe(false);
     expect(guideTarget(state, view)).toBeNull();
   });
 
-  it('stays away in the towns that come after (the washer was hired in a town left behind)', () => {
+  it('stays away in the towns that come after (the attendant was hired in a town left behind)', () => {
     const state = newGame();
     expect(tutorialActive(state)).toBe(true);
     // Moved on: the car wash's pads are kept under its own name, and this town has its own.
-    state.towns.roadside = { ...state.towns.roadside!, unlocked: ['bay2', 'washer'] } as (typeof state.towns)[string];
+    state.towns.roadside = { ...state.towns.roadside!, unlocked: ['bay2', 'washer', 'attendant'] } as (typeof state.towns)[string];
     state.unlocked = ['checkin', 'gate1'];
     expect(tutorialActive(state)).toBe(false);
   });
 
   it('after the tutorial, points at a station where someone is kept waiting, and at supplies running out until a runner is hired', () => {
     const state = newGame();
-    state.unlocked.push('washer', 'soap', 'mart');
+    state.unlocked.push('washer', 'attendant', 'soap', 'mart');
     // The shelf, then the station that's nearly out (with the words for towels or wax when it's not soap).
     expect(helpTarget(state, view)).toEqual({ at: at(4), text: 'guideShelf' });
     expect(helpTarget(state, { ...view, carrying: true })).toEqual({ at: at(5), text: 'guideSoapBay' });
@@ -312,6 +314,27 @@ describe('tutorial hand', () => {
     state.unlocked.push('runner');
     expect(helpTarget(state, view)).toBeNull();
   });
+
+  it("after the tutorial, points at the staff's cash pile when it would pay for the next pad, or before it's full", () => {
+    const state = newGame();
+    state.unlocked.push('washer', 'attendant', 'runner');
+    const piled = (cash: number): GuideView => ({ ...view, lowStation: null, pileCash: cash, pileCap: 500 });
+    // A little cash, nothing to buy with it: the hero's left be.
+    state.cash = 0;
+    expect(helpTarget(state, piled(20))).toBeNull();
+    // With the cash in hand it pays for the next pad (50 owed): pick it up.
+    state.cash = 35;
+    expect(helpTarget(state, piled(20))).toEqual({ at: at(2), text: 'guideCash' });
+    // Half full, though there's nothing to buy yet.
+    state.cash = 0;
+    expect(helpTarget(state, { ...piled(260), pad: { at: at(3), owed: 5000 } })).toEqual({ at: at(2), text: 'guideCash' });
+    // Someone kept waiting comes first, unless the pile's nearly full and about to lose cash.
+    const waiting = { at: at(8), kind: 'counter' };
+    expect(helpTarget(state, { ...piled(260), pad: { at: at(3), owed: 5000 }, waiting })).toEqual({ at: at(8), text: 'guideTill' });
+    expect(helpTarget(state, { ...piled(420), pad: { at: at(3), owed: 5000 }, waiting })).toEqual({ at: at(2), text: 'guideCash' });
+    // Once a cashier minds the money (no cap), banking it is theirs.
+    expect(helpTarget(state, { ...piled(420), pileCap: Number.POSITIVE_INFINITY })).toBeNull();
+  });
 });
 
 describe('location 1 has room for everything', () => {
@@ -329,9 +352,14 @@ describe('side buttons', () => {
     state.playSeconds = TUNING.onboarding.adsAfterSeconds;
     expect(sideButtonOpen(state, 'refill')).toBe(true);
     expect(sideButtonOpen(state, 'speed')).toBe(false);
-    state.unlocked.push('bay2', 'washer');
+    state.unlocked.push('washer', 'bay2');
     expect(sideButtonOpen(state, 'speed')).toBe(true);
+    // The calendar and the shop come with the second helper, after the tutorial (not in the first minute).
+    expect(sideButtonOpen(state, 'calendar')).toBe(false);
+    expect(sideButtonOpen(state, 'shop')).toBe(false);
+    state.unlocked.push('pump1', 'attendant');
     expect(sideButtonOpen(state, 'calendar')).toBe(true);
+    expect(sideButtonOpen(state, 'shop')).toBe(true);
     expect(sideButtonOpen(state, 'missions')).toBe(false);
     state.unlocked.push('mart', 'dryer');
     expect(sideButtonOpen(state, 'missions')).toBe(true);
