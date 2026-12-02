@@ -1,0 +1,14 @@
+# Godot's own cache
+.godot/
+# Copied from the web game by `npm run godot:sync`, and exported by scripts/export-godot-scene.cjs
+data/
+models/
+audio/
+fonts/
+exported/
+# Builds
+build/
+*.apk
+*.aab
+*.keystore
+android/

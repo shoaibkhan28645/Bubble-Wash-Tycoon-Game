@@ -15,3 +15,8 @@ __pycache__/
 # Research notes and reports (kept local)
 research_notes/
 reports/
+
+# Android builds (Godot)
+*.apk
+*.aab
+*.idsig
