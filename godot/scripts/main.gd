@@ -23,9 +23,13 @@ const SKY_SCALE := 2.0 / 15.0
 
 ## The picture settings to try on a phone, each button cycling through its options (the first is the default).
 ## Smoothing: [label, 3D multisampling]. (Screen-space FXAA does nothing in the Compatibility renderer: left out.)
-const SMOOTHING := [["4x", Viewport.MSAA_4X], ["2x", Viewport.MSAA_2X], ["off", Viewport.MSAA_DISABLED]]
-## Resolution: the share of the screen's pixels the 3D view is drawn at, then scaled up (softer, and faster).
-const RESOLUTION := [0.85, 1.0, 0.7, 0.5]
+const SMOOTHING := [["2x", Viewport.MSAA_2X], ["4x", Viewport.MSAA_4X], ["off", Viewport.MSAA_DISABLED]]
+## Resolution: the share of the screen's width the 3D view is drawn at, then scaled up (softer, and faster). "auto"
+## draws like the web game on a phone: at most 1.5 pixels per screen point (src/render/stage.ts, about 55% on a
+## 2.75x phone screen), then a step lower at a time while the game runs under 50 fps (adaptive_resolution.gd).
+const RESOLUTION := ["auto", 1.0, 0.85, 0.7, 0.5]
+## The web game's cap on pixels per screen point on a phone.
+const MAX_PIXEL_RATIO := 1.5
 const SHADOWS := ["soft", "hard", "off"]
 const TEXTURES := ["smooth", "normal"]
 
@@ -43,6 +47,9 @@ var _pick := {"smoothing": 0, "resolution": 0, "shadows": 0, "textures": 0}
 var _buttons := {}
 ## Every material with a texture, for the texture filtering switch.
 var _textured: Array[BaseMaterial3D] = []
+## Screen pixels per point (Android's density: 2.75 on a 440 dpi phone).
+var _density := maxf(1.0, DisplayServer.screen_get_dpi() / 160.0)
+var _adaptive := AdaptiveResolution.new()
 ## Look-matching switches, for side-by-side checks with the web game: `godot --path . -- --sun=0.8 --vertex-srgb`.
 var _tune := {}
 
@@ -63,6 +70,7 @@ func _ready() -> void:
 	_play_idle(hero)
 	_frame(view.camera)
 	_light(view)
+	_adaptive.changed.connect(func(_scale: float) -> void: _apply("resolution"))
 	_build_switches()
 	# (Renders for look checks can start with any option: `-- --smoothing=off --resolution=0.7 --shadows=hard`.)
 	for setting in _pick:
@@ -93,9 +101,9 @@ func _light(view: Dictionary) -> void:
 	sun.light_color = Color(s.color)
 	sun.light_energy = float(_tune.get("sun", float(s.intensity) * SUN_SCALE))
 	sun.shadow_enabled = true
-	# Two splits over 60 m: the camera sees about 40 m of ground, so the shadow map's pixels stay small.
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 60.0
+	# One map over 50 m: the camera sees about 40 m of ground (the shadow switch sets the rest).
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 50.0
 	var sky: Dictionary = view.sky
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
@@ -128,7 +136,7 @@ func _vertex_colours(root: Node) -> void:
 			if material != null and mesh.surface_get_format(surface) & Mesh.ARRAY_FORMAT_COLOR:
 				material.vertex_color_use_as_albedo = true
 				material.vertex_color_is_srgb = _tune.has("vertex-srgb")
-			if material != null and _tune.has("lambert"):
+			if material != null and (_tune.has("lambert") or _tune.get("lighting", "") == "simple"):
 				material.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
 				material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 
@@ -152,7 +160,26 @@ func _unhandled_input(event: InputEvent) -> void:
 		camera.position = _home
 
 
+## Benchmark runs (`-- --bench=120`): average frame time over that many frames after a warm-up, printed, then quit.
+var _bench_frames := 0
+var _bench_time := 0.0
+
+
+func _bench(delta: float) -> void:
+	_bench_frames += 1
+	if _bench_frames <= 30:
+		return
+	_bench_time += delta
+	if _bench_frames - 30 >= int(_tune.bench):
+		print("BENCH %.2f ms" % (1000.0 * _bench_time / (_bench_frames - 30)))
+		get_tree().quit()
+
+
 func _process(delta: float) -> void:
+	if _tune.has("bench"):
+		_bench(delta)
+	if RESOLUTION[_pick.resolution] is String:
+		_adaptive.tick(delta)
 	_frames += 1
 	_frame_time += delta
 	_shown -= delta
@@ -193,6 +220,12 @@ func _build_switches() -> void:
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
 
+## The web game's resolution on this screen: 1.5 pixels per point at most, times the adaptive step, never under one
+## pixel per point.
+func _auto_share() -> float:
+	return clampf(minf(1.0, MAX_PIXEL_RATIO / _density) * _adaptive.scale, 1.0 / _density, 1.0)
+
+
 func _options(setting: String) -> Array:
 	match setting:
 		"smoothing":
@@ -214,14 +247,21 @@ func _apply(setting: String) -> void:
 			label = "Smoothing: %s" % option[0]
 		"resolution":
 			viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-			viewport.scaling_3d_scale = option
-			label = "Resolution: %d%%" % roundi(option * 100)
+			var share: float = option if option is float else _auto_share()
+			viewport.scaling_3d_scale = share
+			label = "Resolution: %s%d%%" % ["auto " if option is String else "", roundi(share * 100)]
 		"shadows":
 			sun.shadow_enabled = option != "off"
 			var soft: bool = option == "soft"
-			sun.shadow_blur = 1.5 if soft else 0.0
-			RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if soft else RenderingServer.SHADOW_QUALITY_HARD)
-			RenderingServer.directional_shadow_atlas_set_size(4096 if soft else 2048, true)
+			sun.shadow_blur = float(_tune.get("shadow-blur", 1.5 if soft else 0.0))
+			var quality := {"hard": RenderingServer.SHADOW_QUALITY_HARD, "low": RenderingServer.SHADOW_QUALITY_SOFT_LOW, "medium": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM}
+			RenderingServer.directional_soft_shadow_filter_set_quality(quality[_tune.get("shadow-quality", "medium" if soft else "hard")])
+			# One 2048 map over the 50 m the camera sees, as the web game draws one 2048 map over the lot: a 4096 map in
+			# two splits looked no better and cost three times as much (measured).
+			RenderingServer.directional_shadow_atlas_set_size(int(_tune.get("shadow-atlas", 2048)), true)
+			if _tune.get("shadow-splits", "1") == "1":
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+				sun.directional_shadow_max_distance = float(_tune.get("shadow-distance", 50))
 			label = "Shadows: %s" % option
 		"textures":
 			var filter := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC if option == "smooth" else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
