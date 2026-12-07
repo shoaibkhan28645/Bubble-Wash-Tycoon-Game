@@ -1,7 +1,8 @@
 extends Node3D
 ## Trial run: the Roadside lot exported from the web game (scripts/export-godot-scene.cjs), lit and framed as the web
 ## game frames it on a phone, with the hero standing at the start. Drag to look around, double-tap to come back.
-## The top line shows the frame rate, draw calls and memory, for measuring on a real phone.
+## The top line shows the graphics mode, frame rate and frame time; the buttons at the bottom switch the picture
+## settings (smoothing, resolution, shadows, texture filtering), to choose them on a real phone.
 
 const VIEW := "res://exported/roadside_start.json"
 const LOT := "res://exported/roadside_start.glb"
@@ -20,6 +21,14 @@ const GROUND_SHARE := 0.1
 const SUN_SCALE := 1.0 / 6.0
 const SKY_SCALE := 2.0 / 15.0
 
+## The picture settings to try on a phone, each button cycling through its options (the first is the default).
+## Smoothing: [label, 3D multisampling]. (Screen-space FXAA does nothing in the Compatibility renderer: left out.)
+const SMOOTHING := [["4x", Viewport.MSAA_4X], ["2x", Viewport.MSAA_2X], ["off", Viewport.MSAA_DISABLED]]
+## Resolution: the share of the screen's pixels the 3D view is drawn at, then scaled up (softer, and faster).
+const RESOLUTION := [0.85, 1.0, 0.7, 0.5]
+const SHADOWS := ["soft", "hard", "off"]
+const TEXTURES := ["smooth", "normal"]
+
 @onready var camera: Camera3D = $Camera3D
 @onready var sun: DirectionalLight3D = $Sun
 @onready var world: WorldEnvironment = $WorldEnvironment
@@ -27,6 +36,13 @@ const SKY_SCALE := 2.0 / 15.0
 
 var _home := Vector3.ZERO
 var _shown := 0.0
+var _frames := 0
+var _frame_time := 0.0
+## Which option of each setting is on.
+var _pick := {"smoothing": 0, "resolution": 0, "shadows": 0, "textures": 0}
+var _buttons := {}
+## Every material with a texture, for the texture filtering switch.
+var _textured: Array[BaseMaterial3D] = []
 ## Look-matching switches, for side-by-side checks with the web game: `godot --path . -- --sun=0.8 --vertex-srgb`.
 var _tune := {}
 
@@ -47,6 +63,17 @@ func _ready() -> void:
 	_play_idle(hero)
 	_frame(view.camera)
 	_light(view)
+	_build_switches()
+	# (Renders for look checks can start with any option: `-- --smoothing=off --resolution=0.7 --shadows=hard`.)
+	for setting in _pick:
+		if _tune.has(setting):
+			var options := _options(setting)
+			for i in options.size():
+				var option = options[i]
+				if str(option[0] if option is Array else option) == _tune[setting]:
+					_pick[setting] = i
+	for setting in _pick:
+		_apply(setting)
 
 
 func _frame(c: Dictionary) -> void:
@@ -66,7 +93,9 @@ func _light(view: Dictionary) -> void:
 	sun.light_color = Color(s.color)
 	sun.light_energy = float(_tune.get("sun", float(s.intensity) * SUN_SCALE))
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 80.0
+	# Two splits over 60 m: the camera sees about 40 m of ground, so the shadow map's pixels stay small.
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 60.0
 	var sky: Dictionary = view.sky
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
@@ -75,7 +104,7 @@ func _light(view: Dictionary) -> void:
 	e.ambient_light_color = Color(sky.color).lerp(Color(sky.ground), GROUND_SHARE)
 	e.ambient_light_energy = float(_tune.get("ambient", float(sky.intensity) * SKY_SCALE))
 	e.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-	if view.fog:
+	if view.fog and not _tune.has("nofog"):
 		e.fog_enabled = true
 		e.fog_mode = Environment.FOG_MODE_DEPTH
 		e.fog_light_color = Color(view.background)
@@ -94,6 +123,8 @@ func _vertex_colours(root: Node) -> void:
 			continue
 		for surface in mesh.get_surface_count():
 			var material := mesh.surface_get_material(surface) as BaseMaterial3D
+			if material != null and material.albedo_texture != null and not _textured.has(material):
+				_textured.append(material)
 			if material != null and mesh.surface_get_format(surface) & Mesh.ARRAY_FORMAT_COLOR:
 				material.vertex_color_use_as_albedo = true
 				material.vertex_color_is_srgb = _tune.has("vertex-srgb")
@@ -122,15 +153,82 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	_frames += 1
+	_frame_time += delta
 	_shown -= delta
 	if _shown > 0.0:
 		return
-	_shown = 0.5
-	stats.text = "%d fps  ·  %d draw calls  ·  %d MB" % [
-		Performance.get_monitor(Performance.TIME_FPS),
-		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
-		Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0,
-	]
+	_shown = 1.0
+	var mode := "Vulkan" if RenderingServer.get_current_rendering_method() == "mobile" else "Compatibility"
+	stats.text = "%s  ·  %d fps  ·  %.1f ms" % [mode, roundi(_frames / _frame_time), 1000.0 * _frame_time / _frames]
+	_frames = 0
+	_frame_time = 0.0
+
+
+## A button per picture setting at the bottom of the screen; each tap moves it to its next option.
+func _build_switches() -> void:
+	var panel := PanelContainer.new()
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(0.05, 0.1, 0.15, 0.7)
+	box.set_content_margin_all(16)
+	panel.add_theme_stylebox_override("panel", box)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
+	panel.add_child(grid)
+	for setting in _pick:
+		var button := Button.new()
+		button.custom_minimum_size = Vector2(0, 72)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.add_theme_font_size_override("font_size", 24)
+		button.pressed.connect(func() -> void:
+			_pick[setting] = (_pick[setting] + 1) % _options(setting).size()
+			_apply(setting))
+		grid.add_child(button)
+		_buttons[setting] = button
+	$HUD.add_child(panel)
+	# Grow upwards from the bottom edge, whatever its contents.
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+
+
+func _options(setting: String) -> Array:
+	match setting:
+		"smoothing":
+			return SMOOTHING
+		"resolution":
+			return RESOLUTION
+		"shadows":
+			return SHADOWS
+	return TEXTURES
+
+
+func _apply(setting: String) -> void:
+	var option = _options(setting)[_pick[setting]]
+	var viewport := get_viewport()
+	var label := ""
+	match setting:
+		"smoothing":
+			viewport.msaa_3d = option[1]
+			label = "Smoothing: %s" % option[0]
+		"resolution":
+			viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+			viewport.scaling_3d_scale = option
+			label = "Resolution: %d%%" % roundi(option * 100)
+		"shadows":
+			sun.shadow_enabled = option != "off"
+			var soft: bool = option == "soft"
+			sun.shadow_blur = 1.5 if soft else 0.0
+			RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if soft else RenderingServer.SHADOW_QUALITY_HARD)
+			RenderingServer.directional_shadow_atlas_set_size(4096 if soft else 2048, true)
+			label = "Shadows: %s" % option
+		"textures":
+			var filter := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC if option == "smooth" else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			for material in _textured:
+				material.texture_filter = filter
+			label = "Textures: %s" % option
+	(_buttons[setting] as Button).text = label
 
 
 func _vec(a: Array) -> Vector3:
