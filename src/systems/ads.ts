@@ -5,20 +5,31 @@ import { ADS } from '../core/config';
 
 export interface AdBackend {
   requestRewardedAd(rewardId: string): Promise<boolean>;
-  requestInterstitialAd(): Promise<void>;
-  /** The platform spaces interstitials itself (Playgama Bridge): the game then asks at every natural pause. */
+  /** False when the platform showed nothing (too soon after its own last ad); true or nothing when one played. */
+  requestInterstitialAd(): Promise<boolean | void>;
+  /** The platform spaces interstitials itself too (Playgama Bridge): the game's lighter limits then apply on top. */
   timesInterstitials?(): boolean;
 }
 
 /**
- * The game's own interstitial limits, where the platform has none of its own (YouTube's SDK; Playgama Bridge
- * spaces them itself). May an interstitial play now? Never in a new player's first minutes, never
- * as a session starts (YouTube has just shown its own ad), and at most one
- * every few minutes counting any ad, rewarded ones included.
+ * The game's own interstitial limits: may one play now? At most one every three minutes counting any ad (rewarded
+ * ones included), and never as a session starts.
+ * - Where the platform spaces interstitials itself too (Playgama Bridge, by the portal's own rules), lighter limits
+ *   on top of its: none before the first helper is hired (under a minute in), none in a session's first half
+ *   minute. With Bridge alone, live stats showed the first ad 18 seconds in, before the first helper, where most
+ *   players leave, and one player shown 34 in a session.
+ * - Elsewhere (YouTube's own SDK) the game's are the only limits: never in a new player's first five minutes, and a
+ *   minute's grace as a session starts (YouTube has just shown its own ad).
  */
-export function interstitialAllowed(nowMs: number, lastAdMs: number, sessionStartMs: number, playSeconds: number): boolean {
-  const rules = ADS.interstitial;
-  if (playSeconds < rules.newPlayerSeconds) return false;
+export function interstitialAllowed(
+  nowMs: number,
+  lastAdMs: number,
+  sessionStartMs: number,
+  playSeconds: number,
+  platform: { timesInterstitials: boolean; firstHelperHired: boolean } = { timesInterstitials: false, firstHelperHired: true },
+): boolean {
+  const rules = platform.timesInterstitials ? ADS.interstitialWithPlatform : ADS.interstitial;
+  if (platform.timesInterstitials ? !platform.firstHelperHired : playSeconds < ADS.interstitial.newPlayerSeconds) return false;
   if (nowMs - sessionStartMs < rules.sessionGraceSeconds * 1000) return false;
   return nowMs - lastAdMs >= rules.minGapSeconds * 1000;
 }
@@ -33,6 +44,8 @@ export class Ads {
     private readonly backend: AdBackend,
     private readonly playSeconds: () => number,
     private readonly now: () => number = () => Date.now(),
+    /** The player has hired their first helper (src/systems/guide.ts). */
+    private readonly firstHelperHired: () => boolean = () => true,
   ) {
     this.sessionStartMs = now();
   }
@@ -55,21 +68,20 @@ export class Ads {
   }
 
   /**
-   * Call when moving between two screens (a natural pause). Where the platform spaces interstitials itself
-   * (Playgama Bridge: a delay after the game's ready and a gap between ads, or the portal's own rules), the game
-   * asks every time and the platform decides; Playgama's moderation checks for that, and a game keeping its own
-   * clock showed no ad in its review. Elsewhere (YouTube's own SDK) only if the game's own rules allow.
+   * Call when moving between two screens (a natural pause): an interstitial, if the game's limits allow one (and,
+   * on Playgama, Bridge's own). Only an ad that played starts the gap to the next: one the platform skipped
+   * doesn't, so the next pause can ask again.
    */
   async betweenScreens(): Promise<void> {
     if (this.showing) return;
-    const platformTimes = this.backend.timesInterstitials?.() ?? false;
-    if (!platformTimes && !interstitialAllowed(this.now(), this.lastAdMs, this.sessionStartMs, this.playSeconds())) return;
+    const platform = { timesInterstitials: this.backend.timesInterstitials?.() ?? false, firstHelperHired: this.firstHelperHired() };
+    if (!interstitialAllowed(this.now(), this.lastAdMs, this.sessionStartMs, this.playSeconds(), platform)) return;
     this.showing = true;
     try {
-      await this.backend.requestInterstitialAd();
+      const shown = await this.backend.requestInterstitialAd();
+      if (shown !== false) this.lastAdMs = this.now();
     } finally {
       this.showing = false;
-      this.lastAdMs = this.now();
     }
   }
 }

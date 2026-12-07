@@ -18,7 +18,7 @@ import { Ads } from '../systems/ads';
 import { finishGems, formatClock, halveBuild, secondsLeft, soonestBuild } from '../systems/construction';
 import { money } from '../systems/economy';
 import { addProgress, carOfDay, claimable, claimCalendar, claimMission, daysToGift, localDate, rollDay, type MissionKind, type MissionTown } from '../systems/daily';
-import { sideButtonOpen, tutorialActive } from '../systems/guide';
+import { firstHelperHired, sideButtonOpen, tutorialActive } from '../systems/guide';
 import type { PadSystem } from '../systems/pads';
 import type { Player } from '../systems/player';
 import type { Supplies } from '../systems/supplies';
@@ -124,7 +124,7 @@ export function createMeta(deps: {
 }): Meta {
   const { root, state, saves, sound, traffic, pads, supplies } = deps;
   const town = deps.town ?? 'carWash';
-  const ads = new Ads(platform, () => state.playSeconds);
+  const ads = new Ads(platform, () => state.playSeconds, undefined, () => firstHelperHired(state));
   // The speed boost, in words for this town: what it speeds up here (the car wash's washes, the farm's and the
   // park's counters, the airport's whole crew).
   const speedTitle = t(town === 'carWash' ? 'speedTitle' : `speedTitle_${town}`);

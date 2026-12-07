@@ -7,5 +7,6 @@
   "gemAd": { "gems": 5, "perDay": 3 },
   "finishPad": { "fraction": 0.8, "gems": 10 },
   "offline": { "multiplier": 2 },
-  "interstitial": { "minGapSeconds": 180, "newPlayerSeconds": 300, "sessionGraceSeconds": 60 }
+  "interstitial": { "minGapSeconds": 180, "newPlayerSeconds": 300, "sessionGraceSeconds": 60 },
+  "interstitialWithPlatform": { "minGapSeconds": 180, "sessionGraceSeconds": 30 }
 }

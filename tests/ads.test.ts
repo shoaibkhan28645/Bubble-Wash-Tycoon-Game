@@ -18,6 +18,22 @@ describe('interstitial rules', () => {
   });
 });
 
+describe('interstitial rules where the platform spaces them too (Playgama Bridge)', () => {
+  const rules = ADS.interstitialWithPlatform;
+  const bridge = (firstHelperHired: boolean) => ({ timesInterstitials: true, firstHelperHired });
+  it('none before the first helper, however long the play; none in a session\'s first half minute', () => {
+    expect(interstitialAllowed(10 * MIN, -Infinity, 0, 9999, bridge(false))).toBe(false);
+    expect(interstitialAllowed(50_000, -Infinity, 0, 50, bridge(true))).toBe(true);
+    expect(interstitialAllowed(rules.sessionGraceSeconds * 1000 - 1, -Infinity, 0, 9999, bridge(true))).toBe(false);
+  });
+
+  it('three minutes apart, counting rewarded ads', () => {
+    expect(rules.minGapSeconds).toBe(180);
+    expect(interstitialAllowed(10 * MIN, 10 * MIN - 179_000, 0, 9999, bridge(true))).toBe(false);
+    expect(interstitialAllowed(10 * MIN, 10 * MIN - 180_000, 0, 9999, bridge(true))).toBe(true);
+  });
+});
+
 describe('Ads', () => {
   function setup(rewardResult = true) {
     let now = 0;

@@ -48,6 +48,11 @@ export interface GuideStep {
  */
 export const TUTORIAL_ENDS_WITH = 'attendant';
 
+/** The first helper (the car wash's washer) is hired, here or in a town left behind: no ads before (src/systems/ads.ts). */
+export function firstHelperHired(state: GameState): boolean {
+  return state.unlocked.includes('washer') || Object.values(state.towns).some((town) => town.unlocked.includes('washer'));
+}
+
 /** The tutorial runs until the fuel attendant is hired. */
 export function tutorialActive(state: GameState): boolean {
   // (Hired in the car wash: for a hero who's moved on, that's among the towns left behind.)

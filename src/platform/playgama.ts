@@ -17,23 +17,43 @@ export const SAVE_KEY = 'main-street-tycoon-save';
 const INTERSTITIAL_START_MS = 1500;
 /** After a reward's earned, the ad should close; if it never says so, the game carries on anyway. */
 const REWARDED_CLOSE_MS = 30_000;
-/** Bridge that never finishes starting: the game starts without it (and won't save, rather than lose a save). */
+/** Bridge slower than this to start: the game starts loading anyway, and uses Bridge once it's up. */
 const INIT_TIMEOUT_MS = 10_000;
+/** Reading the save waits this much longer for a slow Bridge (else the session can't save, rather than lose one). */
+const LOAD_WAIT_MS = 10_000;
 
 type Bridge = NonNullable<typeof window.bridge>;
 
-/** Starts Bridge; true once it's ready. Never throws. */
-export async function initBridge(b: Bridge): Promise<boolean> {
-  try {
-    await Promise.race([
-      b.initialize(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Bridge did not initialise in time')), INIT_TIMEOUT_MS)),
-    ]);
-    return true;
-  } catch (error) {
-    console.error(error);
-    return false;
-  }
+/**
+ * Each Bridge still starting, and whether it started in the end. Live stats: about one player in fifty had Bridge
+ * take over ten seconds; the game gave up on it for good then, and they played with no save and no ads.
+ */
+const starting = new WeakMap<Bridge, Promise<boolean>>();
+
+/**
+ * Starts Bridge; true once it's ready, false if it failed or is still starting after INIT_TIMEOUT_MS (then it
+ * goes on starting: what needs it waits, below). Never throws.
+ */
+export async function initBridge(b: Bridge, timeoutMs = INIT_TIMEOUT_MS): Promise<boolean> {
+  const started = Promise.resolve()
+    .then(() => b.initialize())
+    .then(
+      () => true,
+      (error: unknown) => {
+        console.error(error);
+        return false;
+      },
+    );
+  starting.set(b, started);
+  void started.then(() => starting.delete(b));
+  return Promise.race([started, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), timeoutMs))]);
+}
+
+/** Bridge has started (or was never asked to start here): true. Still starting: false, for up to `ms`. */
+function startedWithin(b: Bridge, ms: number): Promise<boolean> {
+  const pending = starting.get(b);
+  if (!pending) return Promise.resolve(true);
+  return Promise.race([pending, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms))]);
 }
 
 export function bridgeBackend(b: Bridge): PlatformBackend {
@@ -41,8 +61,15 @@ export function bridgeBackend(b: Bridge): PlatformBackend {
   return {
     // Bridge's own loading screen is off (playgama-bridge-config.json); the game shows its own.
     firstFrameReady: () => {},
-    gameReady: () => void b.platform.sendMessage('game_ready'),
+    // Sent once Bridge is up, if it's starting late (Playgama counts a play only from game_ready).
+    gameReady: () => {
+      const pending = starting.get(b);
+      if (pending) void pending.then((ok) => ok && b.platform.sendMessage('game_ready'));
+      else void b.platform.sendMessage('game_ready');
+    },
     loadData: async () => {
+      // A Bridge starting late gets a little longer: the save is read once, before anything else.
+      if (!(await startedWithin(b, LOAD_WAIT_MS))) throw new Error('Bridge not started: save not read');
       // The save is a JSON string: kept as it is (Bridge would otherwise parse it).
       const [value] = (await b.storage.get([SAVE_KEY], false)) as unknown[];
       return typeof value === 'string' ? value : '';
@@ -82,20 +109,21 @@ export function bridgeBackend(b: Bridge): PlatformBackend {
         ads.on(EVENT_NAME.REWARDED_STATE_CHANGED, onState);
         ads.showRewarded(placement);
       }),
-    // Asked for at every natural pause (src/systems/ads.ts); Bridge decides whether one plays: its delay after
-    // game_ready and gap between ads (left at the defaults moderation expects), or the Playgama portal's own rules.
+    // Bridge spaces interstitials too (its delay after game_ready and gap between ads, or the Playgama portal's own
+    // rules): the game asks at natural pauses within its own lighter limits (src/systems/ads.ts), and Bridge decides.
     timesInterstitials: () => true,
+    // Resolves true if one played, false if Bridge showed nothing (too soon after its last, or none here).
     requestInterstitialAd: () =>
-      new Promise<void>((resolve) => {
+      new Promise<boolean>((resolve) => {
         const ads = b.advertisement;
         if (!ads.isInterstitialSupported) {
-          resolve();
+          resolve(false);
           return;
         }
         let started = false;
         const finish = (): void => {
           ads.off(EVENT_NAME.INTERSTITIAL_STATE_CHANGED, onState);
-          resolve();
+          resolve(started);
         };
         const onState = (state: string): void => {
           if (state === 'loading' || state === 'opened') started = true;

@@ -53,7 +53,8 @@ export const devControls: DevControls | null = dev?.controls ?? null;
  * loads anything or calls it (its Required step 2). Call first. Never throws.
  */
 export async function init(): Promise<void> {
-  if (bridge && !(await initBridge(bridge))) logError(new Error('Playgama Bridge failed to start'));
+  // Slow to start (or failed): the game loads anyway, and uses Bridge once it's up (src/platform/playgama.ts).
+  if (bridge && !(await initBridge(bridge))) logError(new Error('Playgama Bridge not started after 10 s; carrying on'));
 }
 
 export function logError(error: unknown): void {
@@ -207,7 +208,7 @@ export function trackEvent(name: string, data: Record<string, string | number>):
   }
 }
 
-/** The platform spaces interstitials itself (Playgama Bridge): src/systems/ads.ts then asks at every natural pause. */
+/** The platform spaces interstitials itself too (Playgama Bridge): src/systems/ads.ts applies lighter limits on top. */
 export function timesInterstitials(): boolean {
   try {
     return backend.timesInterstitials?.() ?? false;
@@ -216,11 +217,12 @@ export function timesInterstitials(): boolean {
   }
 }
 
-/** Only call between two different screens, never during play. */
-export async function requestInterstitialAd(): Promise<void> {
+/** Only call between two different screens, never during play. False when the platform showed nothing. */
+export async function requestInterstitialAd(): Promise<boolean | void> {
   try {
-    await backend.requestInterstitialAd();
+    return await backend.requestInterstitialAd();
   } catch (error) {
     logWarning(error);
+    return false;
   }
 }

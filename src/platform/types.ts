@@ -12,8 +12,9 @@ export interface PlatformBackend {
   /** Rewarded ads can be shown here (else the game hides every "watch an ad" button). */
   rewardedSupported(): boolean;
   requestRewardedAd(rewardId: string): Promise<boolean>;
-  requestInterstitialAd(): Promise<void>;
-  /** The platform spaces interstitials itself (Bridge), so the game asks at every natural pause; else the game's own limits apply. */
+  /** Resolves false when the platform showed nothing (too soon after its last ad); true or nothing when one played. */
+  requestInterstitialAd(): Promise<boolean | void>;
+  /** The platform spaces interstitials itself too (Bridge): the game's lighter limits apply on top of its own. */
   timesInterstitials?(): boolean;
   /** A progress step for the platform's stats (Playgama's telemetry); platforms without stats leave it out. */
   trackEvent?(name: string, data: Record<string, string | number>): void;

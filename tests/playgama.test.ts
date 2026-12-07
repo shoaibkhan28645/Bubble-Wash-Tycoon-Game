@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SAVE_KEY, bridgeBackend } from '../src/platform/playgama';
+import { SAVE_KEY, bridgeBackend, initBridge } from '../src/platform/playgama';
 import { Ads } from '../src/systems/ads';
 
 /** A stand-in for Playgama Bridge: just what the game uses, with its events. */
@@ -100,16 +100,16 @@ describe('the Playgama Bridge backend', () => {
     const { bridge, emit } = fakeBridge();
     const backend = bridgeBackend(bridge as unknown as Bridge);
     let done = false;
-    const shown = backend.requestInterstitialAd().then(() => (done = true));
+    const shown = backend.requestInterstitialAd().then((played) => ((done = true), played));
     emit('interstitial', 'opened');
     await vi.advanceTimersByTimeAsync(5000);
     expect(done).toBe(false);
     emit('interstitial', 'closed');
-    await shown;
-    // Too soon after the last: Bridge shows nothing, and the game doesn't wait for it.
+    await expect(shown).resolves.toBe(true);
+    // Too soon after the last: Bridge shows nothing, and the game doesn't wait for it (nor count it as shown).
     const skipped = backend.requestInterstitialAd();
     await vi.advanceTimersByTimeAsync(2000);
-    await expect(skipped).resolves.toBeUndefined();
+    await expect(skipped).resolves.toBe(false);
   });
 
   it('shows its own mute button on Playgama, not on YouTube', () => {
@@ -117,18 +117,72 @@ describe('the Playgama Bridge backend', () => {
     expect(bridgeBackend(fakeBridge({ platform: 'youtube' }).bridge as unknown as Bridge).muteButton()).toBe(false);
   });
 
-  it('leaves interstitial timing to Bridge: the game asks at every natural pause, even a new player\'s first', async () => {
+  it('asks Bridge for interstitials within the game\'s lighter limits: after the first helper, three minutes apart', async () => {
     const backend = bridgeBackend(fakeBridge().bridge as unknown as Bridge);
     expect(backend.timesInterstitials?.()).toBe(true);
+    let now = 0;
+    let hired = false;
+    let plays = true;
     const asked: number[] = [];
     const ads = new Ads(
-      { requestRewardedAd: async () => true, requestInterstitialAd: async () => void asked.push(1), timesInterstitials: () => true },
+      { requestRewardedAd: async () => true, requestInterstitialAd: async () => (asked.push(now), plays), timesInterstitials: () => true },
       () => 0,
-      () => 0,
+      () => now,
+      () => hired,
     );
+    // A new player's first card (the till, 18 seconds in on 1.4.3): no ad before the first helper.
+    now = 18_000;
     await ads.betweenScreens();
+    expect(asked).toEqual([]);
+    // The crew card, under a minute in: the first one.
+    hired = true;
+    now = 50_000;
     await ads.betweenScreens();
-    expect(asked).toHaveLength(2);
+    expect(asked).toEqual([50_000]);
+    // Then none for three minutes, however many cards close.
+    now = 50_000 + 179_000;
+    await ads.betweenScreens();
+    expect(asked).toEqual([50_000]);
+    now = 50_000 + 180_000;
+    plays = false;
+    await ads.betweenScreens();
+    // Bridge skipped that one (its own gap): the next pause may ask again.
+    now += 1000;
+    plays = true;
+    await ads.betweenScreens();
+    expect(asked).toEqual([50_000, 230_000, 231_000]);
+  });
+
+  it('carries on without a slow Bridge, then sends game_ready once it starts', async () => {
+    const { bridge, calls } = fakeBridge();
+    let start: () => void = () => {};
+    (bridge as unknown as { initialize: () => Promise<void> }).initialize = () => new Promise<void>((resolve) => (start = resolve));
+    const b = bridge as unknown as Bridge;
+    const ready = initBridge(b);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(ready).resolves.toBe(false);
+    const backend = bridgeBackend(b);
+    backend.gameReady();
+    expect(calls).not.toContain('game_ready');
+    // The save waits a little longer for it, and is read once it's up.
+    const save = backend.loadData();
+    await vi.advanceTimersByTimeAsync(3000);
+    start();
+    await expect(save).resolves.toBe('');
+    expect(calls).toContain('game_ready');
+  });
+
+  it('reads no save from a Bridge that never starts (the session then saves nothing, rather than lose one)', async () => {
+    const { bridge, calls } = fakeBridge();
+    (bridge as unknown as { initialize: () => Promise<void> }).initialize = () => new Promise<void>(() => {});
+    const b = bridge as unknown as Bridge;
+    void initBridge(b);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const save = bridgeBackend(b).loadData();
+    const failed = expect(save).rejects.toThrow('Bridge not started');
+    await vi.advanceTimersByTimeAsync(10_000);
+    await failed;
+    expect(calls.some((c) => c.startsWith('get:'))).toBe(false);
   });
 
   it('sends progress steps to Playgama as custom events', () => {
