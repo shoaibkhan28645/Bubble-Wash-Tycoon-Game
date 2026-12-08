@@ -1,0 +1,55 @@
+class_name UiTheme
+## The web game's "Bubble Pop" look (src/ui/base.css): its colours, its two fonts and its rounded, ink-rimmed panels
+## with a solid drop under them. Sizes are the web game's CSS pixels times PX (the screen is 720 wide in Godot's
+## units, a phone's is about 360 CSS pixels).
+
+const PX := 2.0
+
+const INK := Color("#0e5f73")
+const NAVY := Color("#17324d")
+const SOFT := Color("#3d5a6c")
+const AQUA := Color("#22c3c9")
+const PINK := Color("#ff5fa8")
+const PINK_DEEP := Color("#c93a80")
+const SUN := Color("#ffd24a")
+const SUN_DEEP := Color("#c98a00")
+const MINT := Color("#7ee0c3")
+const SKY := Color("#c9f5f6")
+const WHITE := Color.WHITE
+## The green note the interface draws money with.
+const NOTE := Color("#5cc977")
+const NOTE_DARK := Color("#2f9e57")
+
+static var display: FontFile = load("res://fonts/lilita-one.woff2")
+static var body: FontFile = load("res://fonts/nunito-900.woff2")
+
+
+## A rounded panel: `fill` inside an ink rim `rim` CSS px wide, with a solid ink drop `drop` px under it.
+static func panel(fill: Color, radius := 20.0, rim := 3.0, drop := 4.0, border := INK) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = fill
+	box.set_corner_radius_all(int(radius * PX))
+	box.set_border_width_all(int(rim * PX))
+	box.border_color = border
+	box.shadow_color = border if drop > 0.0 else Color.TRANSPARENT
+	box.shadow_size = 0
+	box.shadow_offset = Vector2(0, drop * PX)
+	box.anti_aliasing = true
+	return box
+
+
+## A label in the display font (Lilita One) or the body font (Nunito Black), `size` CSS px, with an ink outline if
+## `outline` > 0.
+static func label(text: String, size: float, colour: Color, display_font := true, outline := 0.0) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_override("font", display if display_font else body)
+	l.add_theme_font_size_override("font_size", int(size * PX))
+	l.add_theme_color_override("font_color", colour)
+	if outline > 0.0:
+		l.add_theme_constant_override("outline_size", int(outline * PX * 2))
+		l.add_theme_color_override("font_outline_color", INK)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l

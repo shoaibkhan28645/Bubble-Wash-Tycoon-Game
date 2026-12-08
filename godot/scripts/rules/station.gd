@@ -8,6 +8,8 @@ var id: String
 ## A key of stations.json: bay, tunnel, dryer, wax, garage, pump, counter...
 var kind: String
 var at: Vector2
+## Its footprint (width across, length along), for the scene to place its ring.
+var size: Vector2
 var def: Dictionary
 ## Where a worker must stand to work here.
 var zone: Rect2
@@ -26,10 +28,11 @@ var ring_empty := false
 var ring_hurry := false
 
 
-func _init(station_id: String, station_kind: String, spot: Vector2, size: Vector2, padding: float) -> void:
+func _init(station_id: String, station_kind: String, spot: Vector2, size_m: Vector2, padding: float) -> void:
 	id = station_id
 	kind = station_kind
 	at = spot
+	size = size_m
 	def = Data.station_def(station_kind)
 	zone = Geo.rect(at.x - size.x / 2 - padding, at.x + size.x / 2 + padding, at.y - size.y / 2 - padding, at.y + size.y / 2 + padding)
 

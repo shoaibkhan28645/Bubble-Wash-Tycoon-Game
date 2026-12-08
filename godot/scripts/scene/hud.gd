@@ -1,0 +1,208 @@
+class_name Hud
+extends Control
+## The interface over the lot: the cash and star counters at the top (src/ui/hud.ts; cash counts up smoothly as it
+## arrives), a settings button with the picture settings, the frame rate and a "play itself" switch for testing,
+## and the trial's end note once the slice is built.
+
+var _state: GameState
+var _look: Look
+var _cash: Label
+var _stars: Label
+var _shown_cash := 0.0
+var _gear: TextureButton
+var _panel: PanelContainer
+var _fps: Label
+var _setting_buttons := {}
+var _end: PanelContainer
+var _frames := 0
+var _frame_time := 0.0
+var _seconds := 0.0
+## Switched from the settings panel: the game plays itself (the tests' autopilot), for watching on a phone.
+var autopilot := false
+var on_autopilot: Callable = func(_on: bool) -> void: pass
+
+
+func _init(state: GameState, look: Look) -> void:
+	_state = state
+	_look = look
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_shown_cash = state.cash
+	_build_top()
+	_build_settings()
+	_build_end()
+
+
+## Whether a touch here is on a button (not for the joystick).
+func blocks(at: Vector2) -> bool:
+	if _gear.get_global_rect().grow(8).has_point(at):
+		return true
+	return _panel.visible and _panel.get_global_rect().has_point(at)
+
+
+func update(dt: float, slice_done: bool) -> void:
+	var cash := _state.cash
+	if cash > _shown_cash + 0.5:
+		_shown_cash += maxf(1.0, (cash - _shown_cash) * minf(1.0, dt * 8.0))
+	else:
+		_shown_cash = cash
+	_cash.text = Economy.format_cash(_shown_cash)
+	_stars.text = "%.1f" % _state.stars
+	_end.visible = slice_done and not _panel.visible
+	_frames += 1
+	_frame_time += dt
+	_seconds += dt
+	if _seconds >= 0.5:
+		var fps := _frames / _seconds
+		_fps.text = "%d fps · %.1f ms" % [roundi(fps), 1000.0 * _frame_time / _frames]
+		_frames = 0
+		_frame_time = 0.0
+		_seconds = 0.0
+		if _panel.visible:
+			for setting in _setting_buttons:
+				(_setting_buttons[setting] as Button).text = _look.label(setting)
+
+
+func _build_top() -> void:
+	var px := UiTheme.PX
+	var row := HBoxContainer.new()
+	row.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", int(8 * px))
+	row.position = Vector2(0, 10 * px + _safe_top())
+	row.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# The cash pill: the note sticks out on its left.
+	var cash_pill := _pill(38, 14)
+	_cash = UiTheme.label("0", 22, UiTheme.NAVY)
+	_cash.custom_minimum_size.x = 22 * 2.7 * px
+	cash_pill.add_child(_cash)
+	var wrap := Control.new()
+	wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wrap.add_child(cash_pill)
+	var note := Icons.rect("cash", 34)
+	note.size = Vector2.ONE * 34 * px
+	note.position = Vector2(-12 * px, (40 - 34) / 2.0 * px)
+	wrap.add_child(note)
+	cash_pill.resized.connect(func() -> void: wrap.custom_minimum_size = cash_pill.size)
+	row.add_child(wrap)
+	var star_pill := _pill(6, 12)
+	var star_row := HBoxContainer.new()
+	star_row.add_theme_constant_override("separation", int(4 * px))
+	star_row.add_child(Icons.rect("star", 24))
+	_stars = UiTheme.label("3.0", 19, UiTheme.NAVY)
+	star_row.add_child(_stars)
+	star_pill.add_child(star_row)
+	row.add_child(star_pill)
+	add_child(row)
+	# Keeps the row centred as it changes width.
+	row.resized.connect(func() -> void: row.position.x = (size.x - row.size.x) / 2)
+	resized.connect(func() -> void: row.position.x = (size.x - row.size.x) / 2)
+
+
+## A white pill with an ink rim, `left`/`right` CSS px of padding, 40 px tall.
+func _pill(left: float, right: float) -> PanelContainer:
+	var px := UiTheme.PX
+	var p := PanelContainer.new()
+	var box := UiTheme.panel(Color.WHITE, 999, 3, 4)
+	box.content_margin_left = (left + 3) * px
+	box.content_margin_right = (right + 3) * px
+	p.add_theme_stylebox_override("panel", box)
+	p.custom_minimum_size.y = 40 * px
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return p
+
+
+func _build_settings() -> void:
+	var px := UiTheme.PX
+	_gear = TextureButton.new()
+	_gear.texture_normal = Icons.texture("gear", int(40 * px * 1.5))
+	_gear.ignore_texture_size = true
+	_gear.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+	_gear.custom_minimum_size = Vector2.ONE * 40 * px
+	_gear.size = Vector2.ONE * 40 * px
+	_gear.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_gear.position = Vector2(-50 * px, 10 * px + _safe_top())
+	add_child(_gear)
+	_panel = PanelContainer.new()
+	var box := UiTheme.panel(Color.WHITE, 20, 3, 4)
+	box.set_content_margin_all(14 * px)
+	_panel.add_theme_stylebox_override("panel", box)
+	_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_panel.visible = false
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", int(8 * px))
+	column.add_child(UiTheme.label("Settings", 22, UiTheme.NAVY))
+	_fps = UiTheme.label("", 13, UiTheme.SOFT, false)
+	column.add_child(_fps)
+	for setting in Look.OPTIONS:
+		var b := _button(_look.label(setting))
+		b.pressed.connect(func() -> void:
+			_look.next(setting)
+			b.text = _look.label(setting))
+		_setting_buttons[setting] = b
+		column.add_child(b)
+	var auto := _button("Play itself: off")
+	auto.pressed.connect(func() -> void:
+		autopilot = not autopilot
+		auto.text = "Play itself: %s" % ("on" if autopilot else "off")
+		on_autopilot.call(autopilot))
+	column.add_child(auto)
+	var close := _button("Close")
+	close.pressed.connect(func() -> void: _panel.visible = false)
+	column.add_child(close)
+	_panel.add_child(column)
+	add_child(_panel)
+	_panel.resized.connect(func() -> void: _panel.position = (size - _panel.size) / 2)
+	_gear.pressed.connect(func() -> void:
+		_panel.visible = not _panel.visible
+		_panel.position = (size - _panel.size) / 2)
+
+
+func _button(text: String) -> Button:
+	var px := UiTheme.PX
+	var b := Button.new()
+	b.text = text
+	b.add_theme_font_override("font", UiTheme.display)
+	b.add_theme_font_size_override("font_size", int(17 * px))
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(state, UiTheme.NAVY)
+	var normal := UiTheme.panel(UiTheme.SKY, 14, 2, 3)
+	normal.set_content_margin_all(9 * px)
+	var pressed := UiTheme.panel(UiTheme.MINT, 14, 2, 1)
+	pressed.set_content_margin_all(9 * px)
+	b.add_theme_stylebox_override("normal", normal)
+	b.add_theme_stylebox_override("hover", normal)
+	b.add_theme_stylebox_override("focus", normal)
+	b.add_theme_stylebox_override("pressed", pressed)
+	b.custom_minimum_size.x = 260 * px
+	return b
+
+
+func _build_end() -> void:
+	var px := UiTheme.PX
+	_end = PanelContainer.new()
+	var box := UiTheme.panel(Color.WHITE, 20, 3, 4)
+	box.set_content_margin_all(13 * px)
+	_end.add_theme_stylebox_override("panel", box)
+	_end.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", int(4 * px))
+	column.add_child(UiTheme.label("Trial built!", 22, UiTheme.NAVY))
+	column.add_child(UiTheme.label("More of the town is coming next.", 14, UiTheme.SOFT, false))
+	_end.add_child(column)
+	_end.visible = false
+	_end.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	add_child(_end)
+	_end.resized.connect(func() -> void: _end.position = Vector2((size.x - _end.size.x) / 2, size.y - _end.size.y - 40 * px))
+	resized.connect(func() -> void: _end.position = Vector2((size.x - _end.size.x) / 2, size.y - _end.size.y - 40 * px))
+
+
+## The screen's unsafe band at the top (a notch, the status bar), in screen units.
+func _safe_top() -> float:
+	var safe := DisplayServer.get_display_safe_area()
+	var window := DisplayServer.window_get_size()
+	if window.y <= 0 or safe.size.y <= 0:
+		return 0.0
+	var view := get_viewport_rect().size if is_inside_tree() else Vector2(720, 1280)
+	return maxf(0.0, safe.position.y * view.y / window.y)
