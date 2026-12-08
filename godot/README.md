@@ -27,5 +27,14 @@ Signing keys are never committed: export with `GODOT_ANDROID_KEYSTORE_RELEASE_PA
 
 ## Matching the web game's look
 
-`scripts/main.gd` takes tuning switches after `--` (`--sun=0.45 --ambient=0.18`). The light scales in it were measured
-by rendering the same view in both versions (Godot renders here with `xvfb-run` and `--write-movie`).
+The light scales in `scripts/scene/look.gd` were measured by rendering the same view in both versions (Godot renders
+here with `xvfb-run`). To watch the game play itself and save the screen at set seconds:
+
+```sh
+xvfb-run -a godot --path . --rendering-driver opengl3 --resolution 405x720 --fixed-fps 30 -- --autopilot --shots=/tmp/shots:5,30,90
+```
+
+## Tests
+
+`npm run godot:test` checks the GDScript rules against the web game's (golden cases written by
+`scripts/godot-golden.ts`) and plays the trial slice with the autopilot.
