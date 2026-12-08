@@ -20,7 +20,9 @@
     "models": "node scripts/compress-models.mjs",
     "pacing": "PACING_REPORT=1 vitest run tests/pacing.test.ts tests/farmPacing.test.ts tests/parkPacing.test.ts tests/journey.test.ts --silent=false",
     "godot:sync": "node scripts/sync-godot.mjs",
-    "godot:scene": "node scripts/export-godot-scene.cjs"
+    "godot:scene": "node scripts/export-godot-scene.cjs",
+    "godot:golden": "esbuild scripts/godot-golden.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/godot-golden.mjs --log-level=warning && node node_modules/.cache/godot-golden.mjs",
+    "godot:test": "npm run godot:sync && npm run godot:golden && cd godot && godot --headless --import && godot --headless --script res://tests/run_tests.gd"
   },
   "devDependencies": {
     "@gltf-transform/core": "4.2.1",

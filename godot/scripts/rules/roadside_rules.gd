@@ -1,0 +1,218 @@
+class_name RoadsideRules
+extends RefCounted
+## The car wash town's rules, one frame at a time, with nothing drawn: the loop of the web game's
+## src/core/roadsideGame.ts, the lot's walkable ground and camera area (src/core/view.ts LotView), the buildings'
+## solid walls (src/systems/buildings.ts) and the tutorial's hand (src/core/onboarding.ts). The scene calls step()
+## each frame and draws what it finds here; the tests call it with a pretend joystick.
+
+## The trial slice: the first bay, the cash register, the washer and the second bay. The next pads come with the
+## systems they need (the fuel pump's forecourt, the soap shelf's supplies...).
+const SLICE_PADS := ["bay1", "register", "washer", "bay2"]
+## How far past the built area the following camera may look, in metres; more at the back (tall things there rise
+## up the screen past their footprint).
+const CAMERA_MARGIN := 2.5
+const CAMERA_BACK_MARGIN := 6.0
+## Someone's kept waiting at a station this long (seconds) before the hand points there.
+const WAIT_SECONDS := 6.0
+## What the player can't walk through, per building: half width, half depth, and an offset from where it's built.
+const BAY_WALLS := [[0.2, 2.48, -2.0, 0.1], [0.2, 2.48, 2.0, 0.1], [0.22, 0.42, -1.95, 1.55]]
+const SOLID := {"bay1": BAY_WALLS, "bay2": BAY_WALLS, "register": [[1.0, 0.45]], "soap": [[1.1, 0.4]], "vending": [[0.65, 0.45]], "sign": [[0.35, 0.35]]}
+
+var state: GameState
+var fx := Fx.new()
+var layout: TownLayout
+var pool := CarPool.new()
+var cash: CashSystem
+var traffic: Traffic
+var pads: PadSystem
+var staff: StaffSystem
+var hero: HeroMotion
+## Built pads still to be shown by the scene, in build order: [{"id", "animate"}].
+var built_queue: Array[Dictionary] = []
+## Where the player may walk, and what the camera may show (margins included).
+var walkable: Rect2
+var camera_area: Rect2
+## Where the hand points this frame, and what it says: {"at": Vector2, "text": String} or {}.
+var hint: Dictionary = {}
+## Every car's footprint this frame: nobody walks through a car, parked or moving.
+var car_rects: Array[Rect2] = []
+## Every building's solid walls.
+var solids: Array[Rect2] = []
+## The slice is built: every pad it has is bought.
+var slice_done := false
+## Cars paid for so far, washed by the hero and by the staff.
+var paid_by_hand := 0
+var paid_by_staff := 0
+var _fixed: Array[Rect2]
+var _waits := {}
+var _build_timer := 0.0
+var _offered_key := ""
+var _slice_only: bool
+
+
+func _init(game_state: GameState, slice_only := true, rand: Callable = randf) -> void:
+	state = game_state
+	_slice_only = slice_only
+	layout = Data.layout
+	_fixed = Data.fixed_solids(layout)
+	walkable = layout.walk
+	cash = CashSystem.new(layout, Data.tuning.cash, state, fx)
+	traffic = Traffic.new(pool, layout, state, cash, fx, _on_paid, rand)
+	staff = StaffSystem.new(layout, state)
+	hero = HeroMotion.new(layout.player_start, Data.tuning.player, func() -> float: return Perks.boost_here(state, "walk"))
+	Car.rules = RoadRules.new(func() -> Array[Car]: return pool.active, _people, func(p: Vector2) -> String: return Data.road_lane_at(layout, p), func() -> Variant: return hero.position)
+	pads = PadSystem.new(layout, Data.tuning.pads, state, fx, _on_built, func(_id: String) -> void: _refit(), func(id: String) -> bool: return not _slice_only or SLICE_PADS.has(id))
+	for id in state.unlocked:
+		_add_built(id, false)
+	# Builds the free first bay before the first frame.
+	pads.update(0.0, hero.position)
+	_refit()
+	# A new game opens on a muddy car in the first bay, ready to wash.
+	if not state.has_flag("washed"):
+		traffic.arrivals.park_first_car()
+
+
+## Everyone on foot: cars wait for people in front of them.
+func _people() -> Array[Vector2]:
+	var out: Array[Vector2] = [hero.position]
+	out.append_array(staff.positions())
+	return out
+
+
+## One frame. `move`: the joystick (length 0..1; screen right = +x, screen down = +z).
+func step(dt: float, move: Vector2) -> void:
+	state.play_seconds += dt
+	car_rects.clear()
+	for car in pool.active:
+		if car.visible and car.state != Car.ANGRY:
+			car_rects.append(car.footprint())
+	var blocking: Array[Rect2] = []
+	blocking.append_array(solids)
+	blocking.append_array(_fixed)
+	blocking.append_array(car_rects)
+	hero.update(dt, move, blocking, walkable)
+	pads.update(dt, hero.position)
+	staff.update(dt, traffic.all(), solids, func(s: Station) -> bool: return Geo.inside(hero.position, s.zone), car_rects)
+	hero.scrubbing = traffic.update(dt, _work)
+	if cash.update(hero.position, true):
+		flag("collected")
+	hint = _guide(dt)
+	_build_timer -= dt
+	if _build_timer <= 0.0:
+		_build_timer = 0.5
+		_finish_builds()
+	var key := str(pads.footprint()) + ",".join(state.building.keys())
+	if key != _offered_key:
+		_refit()
+	slice_done = _slice_only and SLICE_PADS.all(func(id: String) -> bool: return state.unlocked.has(id))
+
+
+## Records a one-off milestone ("washed", "collected"...).
+func flag(name: String) -> void:
+	if not state.flags.has(name):
+		state.flags.append(name)
+
+
+## Who is working each station this frame: the player, staff, or both (the faster counts).
+func _work(station: Station) -> Dictionary:
+	var by_staff := staff.rate_for(station)
+	# The hero works by hand, faster in some outfits and hats.
+	var by_player := Perks.boost_here(state, "handWork") if Geo.inside(hero.position, station.zone) else 0.0
+	return {"rate": maxf(by_staff, by_player), "by_player": by_player > 0.0 and by_player >= by_staff}
+
+
+func _on_paid(paid: Dictionary) -> void:
+	if paid.automated:
+		paid_by_staff += 1
+	else:
+		paid_by_hand += 1
+	if not paid.automated or paid.bonus:
+		flag("washed")
+
+
+func _on_built(id: String) -> void:
+	_add_built(id, true)
+	_refit()
+
+
+func _add_built(id: String, animate: bool) -> void:
+	var at: Variant = layout.build_at.get(id, layout.pads.get(id))
+	if at != null:
+		for s in SOLID.get(id, []):
+			var dx: float = s[2] if s.size() > 2 else 0.0
+			var dz: float = s[3] if s.size() > 3 else 0.0
+			solids.append(Geo.rect(at.x + dx - s[0], at.x + dx + s[0], at.y + dz - s[1], at.y + dz + s[1]))
+	traffic.add_station(id)
+	staff.hire(id)
+	built_queue.append({"id": id, "animate": animate})
+
+
+## Buildings whose construction finished (also while the game was closed) open now.
+func _finish_builds() -> void:
+	var now := Time.get_unix_time_from_system() * 1000.0
+	for id in state.building.keys():
+		if state.building[id].endsAt <= now:
+			state.building.erase(id)
+			pads.finish_construction(id)
+
+
+## What the hand points at this frame: the tutorial, then help with what's holding things up.
+func _guide(dt: float) -> Dictionary:
+	var first: Car = traffic.bays[0].customer if not traffic.bays.is_empty() else null
+	var next_car: Variant = null
+	for b in traffic.bays:
+		if b.customer != null and b.customer.state == Car.WAITING and staff.rate_for(b) == 0.0:
+			next_car = b.customer.position
+			break
+	var pile := cash.fullest_pile()
+	var view := {
+		"first_car": first.position if first != null and (first.state == Car.WAITING or first.state == Car.ENTERING) else null,
+		"pile": pile.get("at"),
+		"pile_cash": pile.get("cash", 0.0),
+		"pile_cap": cash.pile_cap(),
+		"pad": {} if pads.current.is_empty() else {"at": pads.at, "owed": pads.owed()},
+		"next_car": next_car,
+		"waiting": _kept(dt),
+	}
+	return Guide.guide_target(state, view) if Guide.tutorial_active(state) else Guide.help_target(state, view)
+
+
+## The station where someone's been kept waiting longest with nobody to serve them (over WAIT_SECONDS), or {}.
+func _kept(dt: float) -> Dictionary:
+	var worst: Station = null
+	for s in traffic.all():
+		var someone := s.customer != null and s.customer.state == Car.WAITING
+		if not someone or staff.rate_for(s) > 0.0:
+			_waits.erase(s)
+			continue
+		_waits[s] = _waits.get(s, 0.0) + dt
+		if _waits[s] >= WAIT_SECONDS and (worst == null or _waits[s] > _waits[worst]):
+			worst = s
+	if worst == null:
+		return {}
+	return {"at": worst.side if worst.side != null else worst.at, "kind": worst.kind}
+
+
+## Works out again where the player may walk and the camera may look: everything built or being built, plus the pad
+## on offer.
+func _refit() -> void:
+	_offered_key = str(pads.footprint()) + ",".join(state.building.keys())
+	var area := layout.camera_base
+	for id in state.unlocked:
+		var at: Variant = layout.pads.get(id)
+		if at != null:
+			area = area.merge(Geo.rect(at.x - 1.5, at.x + 1.5, at.y - 1.5, at.y + 1.5))
+		if layout.areas.has(id):
+			area = area.merge(layout.areas[id])
+	for id in state.building:
+		var site: Dictionary = layout.sites.get(id, {})
+		if not site.is_empty():
+			area = area.merge(Geo.rect(site.x - site.width / 2, site.x + site.width / 2, site.z - site.depth / 2, site.z + site.depth / 2))
+	for v in layout.views:
+		if state.unlocked.has(v.after):
+			area = area.merge(v.rect)
+	if not pads.current.is_empty():
+		area = area.merge(pads.footprint())
+	var m := CAMERA_MARGIN
+	camera_area = Geo.rect(area.position.x - m, area.end.x + m, area.position.y - CAMERA_BACK_MARGIN, area.end.y + m)
+	walkable = area.intersection(layout.walk)
