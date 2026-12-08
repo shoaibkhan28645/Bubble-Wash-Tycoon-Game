@@ -95,6 +95,14 @@ func fly(kind: String, from: Vector3, to: Vector3, duration := 0.45) -> void:
 	p.size = 1.0
 
 
+## How many are in the air.
+func live() -> int:
+	var n := 0
+	for kind in _pools:
+		n += _pools[kind].live
+	return n
+
+
 func step(dt: float) -> void:
 	for kind: String in _pools:
 		var pool: Dictionary = _pools[kind]

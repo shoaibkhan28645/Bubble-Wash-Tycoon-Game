@@ -209,6 +209,10 @@ static func _hang_wheels(base: Node3D) -> Dictionary:
 	car.name = base.name
 	var radius := 0.3
 	for child: Node3D in base.get_children():
+		# (Out of the model file's scene: it's freed once the models are taken out.)
+		child.owner = null
+		for part in child.get_children():
+			part.owner = null
 		if child is MeshInstance3D:
 			# The body.
 			base.remove_child(child)

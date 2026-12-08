@@ -43,7 +43,11 @@ var _autopilot: Autopilot = null
 var _props: Node3D
 var _bay: PackedScene = load("res://models/buildings/wash-bay.glb")
 var _seen_models := {}
-var _stats_in := 30.0
+var _stats_in := 5.0
+var _scripts_ms := 0.0
+var _frame_start := 0
+var _cpu_ms := 0.0
+var _gpu_ms := 0.0
 var _frames := 0
 var _slowest := 0.0
 var _was_done := false
@@ -93,6 +97,7 @@ func _ready() -> void:
 	rig.set_area(rules.camera_area)
 	rig.snap(rules.hero.position)
 	_session_start()
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	look.adaptive.changed.connect(func() -> void: _note("picture: %s, %s" % [look.label("smoothing"), look.label("resolution")]))
 	_warm_up()
 	# For render checks: `godot -- --autopilot` plays itself from the start.
@@ -124,7 +129,10 @@ func _notification(what: int) -> void:
 ## every kind of particle, a stack of cash, a bay's sign, the floating texts, rings and mood bubbles, the panels),
 ## behind the loading screen: on a phone, the first time something is drawn its shaders are compiled and its glyphs
 ## drawn, which stalls that frame, so it's done here rather than in the middle of play.
-const WARM_FRAMES := 6
+const WARM_FRAMES := 15
+## Frames (counting down) the camera spends panning over the whole lot during the warm-up, a stop each, so every bit
+## of scenery it will later show (the far side opens with the second bay) is drawn once now.
+const OVERVIEW_FRAMES := [12, 11, 10, 9, 8, 7, 6, 5, 4]
 var _warm_left := 0
 var _warm: Node3D
 var _warm_pins: Array[WorldLabels.Pin] = []
@@ -206,6 +214,12 @@ func _warm_frame() -> void:
 	particles.step(0.0)
 	marks.update(0.0)
 	labels.place(camera)
+	if OVERVIEW_FRAMES.has(_warm_left):
+		_overview(OVERVIEW_FRAMES.find(_warm_left))
+	elif _warm_left == OVERVIEW_FRAMES.min() - 1:
+		# Back to following the hero.
+		rig.set_area(rules.camera_area)
+		rig.snap(rules.hero.position)
 	if _warm_left > 0:
 		return
 	_warm.queue_free()
@@ -218,6 +232,13 @@ func _warm_frame() -> void:
 	fade.tween_callback(_loading.queue_free)
 	sounds.music("roadside")
 	_note("ready")
+
+
+## The camera at the `stop`-th of nine spots over the whole lot (three across, three deep), as it would frame them.
+func _overview(stop: int) -> void:
+	var lot := rules.layout.lot
+	rig.set_area(lot.grow(10.0))
+	rig.snap(lot.position + lot.size * Vector2((stop % 3) / 2.0, (stop / 3) / 2.0))
 
 
 ## Notes for finding out what happened before a crash, in the game's log file (user://logs): what the phone is, what
@@ -259,6 +280,7 @@ func _process(delta: float) -> void:
 	if _warm_left > 0:
 		_warm_frame()
 		return
+	_frame_start = Time.get_ticks_usec()
 	# A long stall (the app was in the background) doesn't fast-forward the lot.
 	var dt := minf(delta, 0.1)
 	_lap_start()
@@ -298,20 +320,37 @@ func _process(delta: float) -> void:
 			get_tree().quit()
 
 
-## Every 30 s, a line in the log: frames a second, the slowest frame, memory, cars out.
+## Every 5 s, a line in the log: frames a second and the slowest frame; where the time goes (the scripts, drawing on
+## the processor, drawing on the graphics chip, each a frame on average); what's out (draw calls, cars, labels,
+## particles); the graphics memory in use; the picture settings.
+const BEAT := 5.0
+
+
 func _stats(delta: float) -> void:
 	_frames += 1
 	_slowest = maxf(_slowest, delta)
 	_stats_in -= delta
+	_scripts_ms += (Time.get_ticks_usec() - _frame_start) / 1000.0
+	var rid := get_viewport().get_viewport_rid()
+	_cpu_ms += RenderingServer.viewport_get_measured_render_time_cpu(rid) + RenderingServer.get_frame_setup_time_cpu()
+	_gpu_ms += RenderingServer.viewport_get_measured_render_time_gpu(rid)
 	if rules.slice_done and not _was_done:
 		_was_done = true
 		_note("trial built")
 	if _stats_in > 0.0:
 		return
-	_note("%.0f fps, slowest %.0f ms, %.0f MB, %d cars, %s, %s" % [_frames / (30.0 - _stats_in), _slowest * 1000.0, OS.get_static_memory_usage() / 1048576.0, rules.pool.active.size(), look.label("smoothing"), look.label("resolution")])
-	_stats_in = 30.0
+	var n := maxi(1, _frames)
+	_note("%.0f fps (slowest %.0f ms): scripts %.1f ms, drawing %.1f ms + chip %.1f ms; %d draws, %d cars, %d labels, %d sparks, %.0f MB; %s, %s" % [
+		_frames / (BEAT - _stats_in), _slowest * 1000.0, _scripts_ms / n, _cpu_ms / n, _gpu_ms / n,
+		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), rules.pool.active.size(), labels.count(), particles.live(),
+		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
+		look.label("smoothing").trim_prefix("Smoothing: "), look.label("resolution").trim_prefix("Resolution: ")])
+	_stats_in = BEAT
 	_frames = 0
 	_slowest = 0.0
+	_scripts_ms = 0.0
+	_cpu_ms = 0.0
+	_gpu_ms = 0.0
 
 
 ## `-- --profile`: logs each frame whose script work took over 8 ms (by part), and every 10 s what's in memory.

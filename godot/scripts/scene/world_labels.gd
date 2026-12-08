@@ -43,6 +43,11 @@ func add(control: Control, at: Vector3, anchor := Anchor.CENTER) -> Pin:
 	return pin
 
 
+## How many labels are pinned.
+func count() -> int:
+	return _pins.size()
+
+
 func remove(pin: Pin) -> void:
 	_pins.erase(pin)
 	pin.control.queue_free()

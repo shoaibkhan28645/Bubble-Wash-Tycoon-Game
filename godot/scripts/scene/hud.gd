@@ -239,7 +239,23 @@ static func _last_log() -> String:
 	var earlier := files.filter(func(f: String) -> bool: return f != "godot.log")
 	for name in ([earlier.back()] if not earlier.is_empty() else []) + ["godot.log"]:
 		var lines := FileAccess.get_file_as_string("user://logs/" + name).split("\n")
-		out += "== %s ==\n%s\n" % [name, "\n".join(lines.slice(maxi(0, lines.size() - 80)))]
+		out += "== %s ==\n%s\n" % [name, "\n".join(lines.slice(maxi(0, lines.size() - 120)))]
+	return out + _android_log()
+
+
+## On a phone, what Android itself noted about the game's last crash (an app may read its own lines of the system
+## log): the crash buffer, and the main buffer's errors and fatal lines.
+static func _android_log() -> String:
+	if OS.get_name() != "Android":
+		return ""
+	var out := ""
+	var crash: Array = []
+	OS.execute("logcat", ["-d", "-b", "crash", "-v", "time", "-t", "200"], crash, true)
+	out += "== Android crash log ==\n%s\n" % "".join(crash).strip_edges()
+	var main: Array = []
+	OS.execute("logcat", ["-d", "-v", "time", "-t", "3000", "*:E"], main, true)
+	var lines := "".join(main).split("\n")
+	out += "== Android errors ==\n%s\n" % "\n".join(lines.slice(maxi(0, lines.size() - 80)))
 	return out
 
 
