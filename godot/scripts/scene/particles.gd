@@ -99,6 +99,9 @@ func step(dt: float) -> void:
 	for kind: String in _pools:
 		var pool: Dictionary = _pools[kind]
 		var mm := (pool.mesh as MultiMeshInstance3D).multimesh
+		# Nothing of this kind in the air, now or last frame: nothing to do.
+		if pool.live == 0 and mm.visible_instance_count == 0:
+			continue
 		var n := 0
 		for p: Particle in pool.items:
 			if not p.active:
@@ -106,6 +109,7 @@ func step(dt: float) -> void:
 			p.age += dt
 			if p.age >= p.life:
 				p.active = false
+				pool.live -= 1
 				continue
 			var t := p.age / p.life
 			if p.fly:
@@ -149,12 +153,14 @@ func _add_kind(kind: String, mesh: Mesh, material: Material) -> void:
 	var items: Array[Particle] = []
 	for i in POOL:
 		items.append(Particle.new())
-	_pools[kind] = {"mesh": node, "items": items}
+	_pools[kind] = {"mesh": node, "items": items, "live": 0}
 
 
 func _take(kind: String) -> Particle:
-	for p: Particle in _pools[kind].items:
+	var pool: Dictionary = _pools[kind]
+	for p: Particle in pool.items:
 		if not p.active:
+			pool.live += 1
 			p.active = true
 			p.age = 0.0
 			p.spin = (randf() - 0.5) * 12.0

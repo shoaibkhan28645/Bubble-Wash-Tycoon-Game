@@ -21,6 +21,11 @@ var muted := false
 
 
 func _ready() -> void:
+	# Every sound read in now: reading one the first time it plays would stall that frame.
+	for name in _def.sounds:
+		var def: Dictionary = _def.sounds[name]
+		for file in def.files + def.get("layer", []):
+			_stream(file)
 	for i in MAX_VOICES:
 		var p := AudioStreamPlayer.new()
 		add_child(p)

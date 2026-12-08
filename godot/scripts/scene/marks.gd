@@ -16,6 +16,8 @@ class Ring:
 	var empty := false
 	var hurry := false
 	var _time := 0.0
+	## What it was last drawn with (it's drawn again only when that changes).
+	var _drawn := ""
 
 	func _init() -> void:
 		custom_minimum_size = Vector2.ONE * 34 * UiTheme.PX
@@ -26,7 +28,10 @@ class Ring:
 		# The driver losing patience: the ring shakes.
 		rotation = sin(_time * TAU / 0.5) * deg_to_rad(7) if hurry else 0.0
 		pivot_offset = size / 2
-		queue_redraw()
+		var key := "%d%s%s" % [roundi(fill * 100), empty, hurry]
+		if key != _drawn:
+			_drawn = key
+			queue_redraw()
 
 	func _draw() -> void:
 		var px := UiTheme.PX
@@ -47,8 +52,10 @@ class Bubble:
 	var mood := "happy"
 	var vip := false
 	var _face: Control
+	var _bar: Control
 	var _time := 0.0
 	var _key := ""
+	var _fill := -1
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -63,6 +70,7 @@ class Bubble:
 		bar.custom_minimum_size = Vector2(30, 5) * UiTheme.PX
 		bar.draw.connect(_draw_bar.bind(bar))
 		box.add_child(bar)
+		_bar = bar
 		add_child(box)
 		_style()
 
@@ -83,16 +91,20 @@ class Bubble:
 		if key != _key:
 			_key = key
 			_style()
-		_face.queue_redraw()
-		for c in get_child(0).get_children():
-			(c as Control).queue_redraw()
+			_face.queue_redraw()
+			_bar.queue_redraw()
+		# The patience bar, drawn again only when it's moved a whole step (a hundredth).
+		var fill := roundi(clampf(left, 0, 1) * 100)
+		if fill != _fill:
+			_fill = fill
+			_bar.queue_redraw()
 
 	func _draw_face() -> void:
 		var s := _face.size
 		var c := s / 2
 		var r := s.y / 2 - 1
 		if vip:
-			var crown := Icons.texture("crown", int(s.y * 1.5))
+			var crown := Icons.texture("crown", int(18 * UiTheme.PX * 1.5))
 			_face.draw_texture_rect(crown, Rect2(c - Vector2(r, r), Vector2(r, r) * 2), false)
 			return
 		var skin := Color("#ffd24a")

@@ -14,11 +14,23 @@ var _panel: PanelContainer
 var _fps: Label
 var _setting_buttons := {}
 var _end: PanelContainer
+const END_SECONDS := 8.0
+var _end_seconds := 0.0
 var _frames := 0
 var _frame_time := 0.0
 var _seconds := 0.0
 ## Switched from the settings panel: the game plays itself (the tests' autopilot), for watching on a phone.
 var autopilot := false
+## The last session ended without being closed (it crashed): the settings panel says so, and offers its log.
+var crashed_before := false:
+	set(value):
+		crashed_before = value
+		if _crash_note != null:
+			_crash_note.visible = value
+			if value:
+				_panel.visible = true
+				_panel.position = (size - _panel.size) / 2
+var _crash_note: Label
 var on_autopilot: Callable = func(_on: bool) -> void: pass
 
 
@@ -48,7 +60,10 @@ func update(dt: float, slice_done: bool) -> void:
 		_shown_cash = cash
 	_cash.text = Economy.format_cash(_shown_cash)
 	_stars.text = "%.1f" % _state.stars
-	_end.visible = slice_done and not _panel.visible
+	# The trial's end note shows for a few seconds once it's built (it would cover the till's cash).
+	if slice_done:
+		_end_seconds += dt
+	_end.visible = slice_done and _end_seconds < END_SECONDS and not _panel.visible
 	_frames += 1
 	_frame_time += dt
 	_seconds += dt
@@ -148,6 +163,14 @@ func _build_settings() -> void:
 		auto.text = "Play itself: %s" % ("on" if autopilot else "off")
 		on_autopilot.call(autopilot))
 	column.add_child(auto)
+	_crash_note = UiTheme.label("The game closed by itself last time.\nCopy its log and send it over.", 13, UiTheme.PINK_DEEP, false)
+	_crash_note.visible = false
+	column.add_child(_crash_note)
+	var copy := _button("Copy the last log")
+	copy.pressed.connect(func() -> void:
+		DisplayServer.clipboard_set(_last_log())
+		copy.text = "Copied: paste it in a message")
+	column.add_child(copy)
 	var close := _button("Close")
 	close.pressed.connect(func() -> void: _panel.visible = false)
 	column.add_child(close)
@@ -196,6 +219,28 @@ func _build_end() -> void:
 	add_child(_end)
 	_end.resized.connect(func() -> void: _end.position = Vector2((size.x - _end.size.x) / 2, size.y - _end.size.y - 40 * px))
 	resized.connect(func() -> void: _end.position = Vector2((size.x - _end.size.x) / 2, size.y - _end.size.y - 40 * px))
+
+
+## Shows the panels once (the loading screen covers them), so their first showing doesn't stall a frame.
+func warm(on: bool) -> void:
+	_panel.visible = on
+	_end.visible = on
+
+
+## The end of the last session's log (and this one's start): what the game noted before it stopped.
+static func _last_log() -> String:
+	var dir := DirAccess.open("user://logs")
+	if dir == null:
+		return "No log found."
+	var files := Array(dir.get_files()).filter(func(f: String) -> bool: return f.ends_with(".log"))
+	files.sort()
+	var out := ""
+	# The newest earlier log (rotated, named by its date), then the current one.
+	var earlier := files.filter(func(f: String) -> bool: return f != "godot.log")
+	for name in ([earlier.back()] if not earlier.is_empty() else []) + ["godot.log"]:
+		var lines := FileAccess.get_file_as_string("user://logs/" + name).split("\n")
+		out += "== %s ==\n%s\n" % [name, "\n".join(lines.slice(maxi(0, lines.size() - 80)))]
+	return out
 
 
 ## The screen's unsafe band at the top (a notch, the status bar), in screen units.

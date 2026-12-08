@@ -42,6 +42,11 @@ var _growing: Array[Dictionary] = []
 var _autopilot: Autopilot = null
 var _props: Node3D
 var _bay: PackedScene = load("res://models/buildings/wash-bay.glb")
+var _seen_models := {}
+var _stats_in := 30.0
+var _frames := 0
+var _slowest := 0.0
+var _was_done := false
 var _shot_dir := ""
 var _shots: Array[float] = []
 var _played := 0.0
@@ -87,7 +92,9 @@ func _ready() -> void:
 	_show_built()
 	rig.set_area(rules.camera_area)
 	rig.snap(rules.hero.position)
-	sounds.music("roadside")
+	_session_start()
+	look.adaptive.changed.connect(func() -> void: _note("picture: %s, %s" % [look.label("smoothing"), look.label("resolution")]))
+	_warm_up()
 	# For render checks: `godot -- --autopilot` plays itself from the start.
 	if OS.get_cmdline_user_args().has("--autopilot"):
 		_autopilot = Autopilot.new(rules)
@@ -104,6 +111,142 @@ func _notification(what: int) -> void:
 	# Back from the background: nobody's finger is down any more.
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
 		joystick.reset()
+	# Closed or put away on purpose: not a crash (the app may be closed from the background without a word).
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_session_mark("closed")
+		_note("put away")
+	if what == NOTIFICATION_APPLICATION_RESUMED:
+		_session_mark("running")
+		_note("back")
+
+
+## The first frames draw, once, everything the game will show later (each car model muddy and foamy, the helpers,
+## every kind of particle, a stack of cash, a bay's sign, the floating texts, rings and mood bubbles, the panels),
+## behind the loading screen: on a phone, the first time something is drawn its shaders are compiled and its glyphs
+## drawn, which stalls that frame, so it's done here rather than in the middle of play.
+const WARM_FRAMES := 6
+var _warm_left := 0
+var _warm: Node3D
+var _warm_pins: Array[WorldLabels.Pin] = []
+var _loading: ColorRect
+
+
+func _warm_up() -> void:
+	var models := []
+	for def in Data.cars:
+		models.append(def.model)
+	CarView.prepare(models)
+	_loading = ColorRect.new()
+	_loading.color = Color(world.environment.background_color)
+	_loading.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var words := UiTheme.label("Loading...", 22, UiTheme.NAVY)
+	words.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_loading.add_child(words)
+	ui.add_child(_loading)
+	# Everything goes just in front of the camera, where it's surely drawn.
+	var ahead := camera.global_position - camera.global_basis.z * 9.0
+	_warm = Node3D.new()
+	_warm.position = ahead
+	add_child(_warm)
+	var x := -4.0
+	for def in Data.cars:
+		var car := CarView.new()
+		car.set_type(def, 0)
+		car.set_clean(def.dirt, 0.5)
+		car.position = Vector3(x, 0, 0)
+		x += 1.2
+		_warm.add_child(car)
+	# The helpers the slice's pads hire (their models are kept once read).
+	for id in RoadsideRules.SLICE_PADS:
+		if Data.characters.staff.has(id):
+			var person := PersonView.new(Data.characters.staff[id], look)
+			person.position = Vector3(0, 0, -2)
+			_warm.add_child(person)
+	var bay := _wash_bay("BAY 0123456789")
+	bay.position = Vector3(0, -1, -4)
+	_warm.add_child(bay)
+	var register := _prop("prop_register")
+	if register != null:
+		register.position = Vector3(2, 0, -2)
+		_warm.add_child(register)
+	var stack := MultiMeshInstance3D.new()
+	stack.multimesh = MultiMesh.new()
+	stack.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	stack.multimesh.mesh = CashView.bundle()
+	stack.multimesh.instance_count = 1
+	stack.material_override = Kit.toy
+	_warm.add_child(stack)
+	var blobs := [BlobShadow.make(1, 1, false), BlobShadow.make(1, 1, true)]
+	for b in blobs:
+		_warm.add_child(b)
+	for kind in Particles.GRAVITY:
+		if kind == "bill":
+			particles.fly("bill", ahead, ahead + Vector3(1, 0, 0), 0.5)
+		else:
+			particles.burst(kind, ahead, 1, 0.5, 0.1)
+	for style in ["cash", "tip", "star", "combo"]:
+		marks.floater("+$0123456789 tip x.", ahead, style)
+	var ring := Marks.Ring.new()
+	ring.fill = 0.5
+	ring.hurry = true
+	_warm_pins.append(labels.add(ring, ahead))
+	for mood in ["happy", "waiting", "grumpy"]:
+		for vip in [false, true]:
+			var bubble := Marks.Bubble.new()
+			bubble.mood = mood
+			bubble.vip = vip
+			bubble.left = 0.5
+			_warm_pins.append(labels.add(bubble, ahead))
+	hud.warm(true)
+	_warm_left = WARM_FRAMES
+
+
+func _warm_frame() -> void:
+	_warm_left -= 1
+	particles.step(0.0)
+	marks.update(0.0)
+	labels.place(camera)
+	if _warm_left > 0:
+		return
+	_warm.queue_free()
+	for pin in _warm_pins:
+		labels.remove(pin)
+	_warm_pins.clear()
+	hud.warm(false)
+	var fade := create_tween()
+	fade.tween_property(_loading, "modulate:a", 0.0, 0.25)
+	fade.tween_callback(_loading.queue_free)
+	sounds.music("roadside")
+	_note("ready")
+
+
+## Notes for finding out what happened before a crash, in the game's log file (user://logs): what the phone is, what
+## gets built and drawn, how fast it runs.
+func _note(text: String) -> void:
+	print("[%.1f s] %s" % [_played, text])
+
+
+## Whether the last session ended without being closed or put away (it crashed), and marks this one as running.
+const SESSION := "user://session.txt"
+var crashed_before := false
+
+
+func _session_start() -> void:
+	crashed_before = FileAccess.get_file_as_string(SESSION).strip_edges() == "running"
+	_session_mark("running")
+	hud.crashed_before = crashed_before
+	_note("start: %s, %s, %s, screen %s, %.0f dpi%s" % [OS.get_name(), OS.get_model_name(), RenderingServer.get_video_adapter_name(), DisplayServer.screen_get_size(), DisplayServer.screen_get_dpi(), " (the last session crashed)" if crashed_before else ""])
+
+
+func _exit_tree() -> void:
+	_session_mark("closed")
+
+
+func _session_mark(state_text: String) -> void:
+	var f := FileAccess.open(SESSION, FileAccess.WRITE)
+	if f != null:
+		f.store_string(state_text)
+		f.close()
 
 
 func _refit() -> void:
@@ -113,33 +256,112 @@ func _refit() -> void:
 
 
 func _process(delta: float) -> void:
+	if _warm_left > 0:
+		_warm_frame()
+		return
 	# A long stall (the app was in the background) doesn't fast-forward the lot.
 	var dt := minf(delta, 0.1)
+	_lap_start()
 	look.tick(delta)
 	var move := _autopilot.move(dt) if _autopilot != null else joystick.read()
 	rules.step(dt, move)
+	_lap("rules")
 	_show_built()
+	_lap("built")
 	_take_fx()
+	_lap("fx")
 	var h := rules.hero
 	hero.show_at(h.position, h.heading, h.ground_speed, h.scrubbing, Vector2(h.lean_forward, h.lean_side))
 	_show_helpers()
+	_lap("people")
 	_show_cars(dt)
+	_lap("cars")
 	pads_view.update(dt)
 	cash_view.refresh()
 	particles.step(dt)
 	_grow(dt)
+	_lap("props")
 	marks.update(dt)
 	rig.set_area(rules.camera_area)
 	rig.update(dt, h.position)
 	labels.place(camera)
 	hud.update(delta, rules.slice_done)
+	_lap("labels")
 	sounds.wash(dt, h.scrubbing)
 	_played += dt
+	_stats(delta)
+	_lap_end(delta)
 	if not _shots.is_empty() and _played >= _shots[0]:
 		var t := _shots.pop_front() as float
 		get_viewport().get_texture().get_image().save_png("%s/t%03d.png" % [_shot_dir, roundi(t)])
 		if _shots.is_empty():
 			get_tree().quit()
+
+
+## Every 30 s, a line in the log: frames a second, the slowest frame, memory, cars out.
+func _stats(delta: float) -> void:
+	_frames += 1
+	_slowest = maxf(_slowest, delta)
+	_stats_in -= delta
+	if rules.slice_done and not _was_done:
+		_was_done = true
+		_note("trial built")
+	if _stats_in > 0.0:
+		return
+	_note("%.0f fps, slowest %.0f ms, %.0f MB, %d cars, %s, %s" % [_frames / (30.0 - _stats_in), _slowest * 1000.0, OS.get_static_memory_usage() / 1048576.0, rules.pool.active.size(), look.label("smoothing"), look.label("resolution")])
+	_stats_in = 30.0
+	_frames = 0
+	_slowest = 0.0
+
+
+## `-- --profile`: logs each frame whose script work took over 8 ms (by part), and every 10 s what's in memory.
+var _profile := OS.get_cmdline_user_args().has("--profile")
+var _lap_at := 0
+var _laps := {}
+var _report_in := 10.0
+## Script time per part over the last report, and frames counted.
+var _sums := {}
+var _counted := 0
+
+
+func _lap_start() -> void:
+	if _profile:
+		_lap_at = Time.get_ticks_usec()
+		_laps.clear()
+
+
+func _lap(part: String) -> void:
+	if _profile:
+		var now := Time.get_ticks_usec()
+		_laps[part] = (now - _lap_at) / 1000.0
+		_lap_at = now
+
+
+func _lap_end(delta: float) -> void:
+	if not _profile:
+		return
+	_lap("rest")
+	var total := 0.0
+	for part in _laps:
+		total += _laps[part]
+		_sums[part] = _sums.get(part, 0.0) + _laps[part]
+	_counted += 1
+	if total > 8.0:
+		var parts := []
+		for part in _laps:
+			if _laps[part] >= 1.0:
+				parts.append("%s %.1f" % [part, _laps[part]])
+		print("slow frame at %.1f s: %.1f ms (%s)" % [_played, total, ", ".join(parts)])
+	_report_in -= delta
+	if _report_in <= 0.0:
+		_report_in = 10.0
+		var avg := []
+		for part in _sums:
+			avg.append("%s %.2f" % [part, _sums[part] / maxi(1, _counted)])
+		print("  draw calls %d, objects drawn %d, primitives %d" % [Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
+		print("at %.0f s: %.1f MB, %d objects, %d nodes, %d cars, built %s; ms a frame: %s" % [_played, OS.get_static_memory_usage() / 1048576.0, Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_NODE_COUNT), rules.pool.active.size(), state.unlocked.size(), ", ".join(avg)])
+		_sums.clear()
+		_counted = 0
 
 
 ## Everything the rules asked to be seen and heard this frame.
@@ -180,6 +402,9 @@ func _show_cars(dt: float) -> void:
 		var view: CarView = entry.view
 		if entry.serial != car.serial:
 			entry.serial = car.serial
+			if not _seen_models.has(car.def.model):
+				_seen_models[car.def.model] = true
+				_note("first %s" % car.def.model)
 			view.set_type(car.def, car.paint)
 		view.show_car(car, dt)
 		seen[car] = true
@@ -199,6 +424,7 @@ func _show_built() -> void:
 		if node == null or at == null:
 			continue
 		node.position = Vector3(at.x, 0, at.y)
+		_note("built %s" % b.id)
 		add_child(node)
 		look.prepare(node)
 		if b.animate:

@@ -105,12 +105,16 @@ func blocked(car: Car) -> bool:
 		if lane != "" and lane != here:
 			joining[lane] = true
 	var is_held := false
+	# (Cars further apart than this can't touch within the stretches checked: their tests are skipped.)
+	var reach := length + width
 	for other: Car in _cars.call():
 		if other == car or not other.visible or other.state == Car.ANGRY or _same_tunnel(car, other):
 			continue
+		var gap := _box_gap(p, other.position)
+		var size: float = reach + other.def.size[2] + other.def.size[0]
 		# Anything in its path holds it up, moving or standing. Cars stuck in a ring each waiting on the next
 		# (gridlock) for a few seconds: the one that came first eases through, all the way past.
-		if _hit_index(car, ahead, other) >= 0:
+		if gap <= size + LOOK + CAR_GAP and _hit_index(car, ahead, other) >= 0:
 			if other == passing or (car.held_for > GRIDLOCK and _ring_back(other, car)):
 				_passing[car] = other
 				continue
@@ -125,6 +129,8 @@ func blocked(car: Car) -> bool:
 			continue
 		# Give way to a car that came on earlier and is about to drive through where this one is heading, unless this
 		# car is already in its path (then it carries on and clears it), or that car is held up itself.
+		if gap > size + YIELD_AHEAD + CAR_GAP + YIELD_SIDE:
+			continue
 		var way: Variant = _heading(other)
 		var body := Vector2(sin(car.heading), cos(car.heading))
 		if way == null or other.held or other.serial >= car.serial or way.dot(dir) > SAME_WAY or way.dot(body) > SAME_WAY:
@@ -227,26 +233,38 @@ func _sweep(car: Car, distance: float, wide := 0.0) -> Array:
 	var key := distance * 100.0 + wide
 	if memo.sweeps.has(key):
 		return memo.sweeps[key]
+	# The bodies step by step are the same however far it looks: worked out once a frame, as far as asked so far.
+	var base: Dictionary = memo.get("base", {})
+	if base.is_empty():
+		base = {"bodies": [], "steps": [], "d": STEP, "from": car.position, "ended": false}
+		memo.base = base
 	var width: float = car.def.size[0]
 	var hl: float = car.def.size[2] / 2.0
 	var back := Vector2(-sin(car.heading), -cos(car.heading))
-	var bodies := []
-	var from := car.position
-	var d := STEP
-	while d <= distance + 1e-6:
+	while not base.ended and base.d <= distance + 1e-6:
+		var d: float = base.d
 		var at: Variant = car.aim(d)
 		# The end of its route: it stops there, so nothing further on is in its way.
-		if at == null or (at as Vector2).distance_to(from) < 1e-4:
+		if at == null or (at as Vector2).distance_to(base.from) < 1e-4:
+			base.ended = true
 			break
-		from = at
+		base.from = at
 		var nose := _along(car, back, d + hl + CAR_GAP)
 		var tail := _along(car, back, d - hl)
 		var span := nose - tail
 		var length := span.length()
 		if length < 1e-4:
+			base.ended = true
 			break
-		bodies.append({"at": (nose + tail) / 2.0, "dir": span / length, "hl": length / 2.0, "hw": width / 2.0 - SIDE_SLACK + wide})
-		d += STEP
+		base.bodies.append({"at": (nose + tail) / 2.0, "dir": span / length, "hl": length / 2.0, "hw": width / 2.0 - SIDE_SLACK})
+		base.steps.append(d)
+		base.d = d + STEP
+	var bodies := []
+	for i in base.bodies.size():
+		if base.steps[i] > distance + 1e-6:
+			break
+		var b: Dictionary = base.bodies[i]
+		bodies.append(b if wide == 0.0 else {"at": b.at, "dir": b.dir, "hl": b.hl, "hw": b.hw + wide})
 	memo.sweeps[key] = bodies
 	return bodies
 
@@ -283,8 +301,13 @@ func _hit_index(car: Car, ahead: Array, other: Car) -> int:
 	var facing := Vector2(sin(car.heading), cos(car.heading))
 	if facing.dot(r) > length / 2.0:
 		return -1
+	var them_reach: float = them.hl + them.hw
 	for i in ahead.size():
-		if _overlap(ahead[i], them):
+		var body: Dictionary = ahead[i]
+		# Further apart than both bodies' reach: no overlap (the exact test is skipped).
+		if (body.at as Vector2).distance_to(them.at) > body.hl + body.hw + them_reach:
+			continue
+		if _overlap(body, them):
 			return i
 	return -1
 
@@ -294,8 +317,12 @@ static func _tip(at: Vector2, dir: Vector2, hl: float) -> Vector2:
 
 
 static func _crosses(a: Array, b: Array) -> bool:
-	for x in a:
-		for y in b:
+	for x: Dictionary in a:
+		var x_reach: float = x.hl + x.hw
+		for y: Dictionary in b:
+			# Further apart than both bodies' reach: no overlap (the exact test is skipped).
+			if (x.at as Vector2).distance_to(y.at) > x_reach + y.hl + y.hw:
+				continue
 			if _overlap(x, y):
 				return true
 	return false
@@ -306,12 +333,26 @@ static func _overlap(a: Dictionary, b: Dictionary) -> bool:
 	var d: Vector2 = b.at - a.at
 	var ad: Vector2 = a.dir
 	var bd: Vector2 = b.dir
-	for axis: Vector2 in [ad, Vector2(-ad.y, ad.x), bd, Vector2(-bd.y, bd.x)]:
-		var reach_a: float = a.hl * absf(ad.dot(axis)) + a.hw * absf(ad.x * axis.y - ad.y * axis.x)
-		var reach_b: float = b.hl * absf(bd.dot(axis)) + b.hw * absf(bd.x * axis.y - bd.y * axis.x)
-		if absf(d.dot(axis)) > reach_a + reach_b:
-			return false
-	return true
+	var ahl: float = a.hl
+	var ahw: float = a.hw
+	var bhl: float = b.hl
+	var bhw: float = b.hw
+	return _apart(d, ad, ad, bd, ahl, ahw, bhl, bhw) == false \
+		and _apart(d, Vector2(-ad.y, ad.x), ad, bd, ahl, ahw, bhl, bhw) == false \
+		and _apart(d, bd, ad, bd, ahl, ahw, bhl, bhw) == false \
+		and _apart(d, Vector2(-bd.y, bd.x), ad, bd, ahl, ahw, bhl, bhw) == false
+
+
+## The two bodies' shadows on `axis` don't meet.
+static func _apart(d: Vector2, axis: Vector2, ad: Vector2, bd: Vector2, ahl: float, ahw: float, bhl: float, bhw: float) -> bool:
+	var reach_a := ahl * absf(ad.dot(axis)) + ahw * absf(ad.x * axis.y - ad.y * axis.x)
+	var reach_b := bhl * absf(bd.dot(axis)) + bhw * absf(bd.x * axis.y - bd.y * axis.x)
+	return absf(d.dot(axis)) > reach_a + reach_b
+
+
+## The larger of the two distances across and along between two points (a box test, never more than the real one).
+static func _box_gap(a: Vector2, b: Vector2) -> float:
+	return maxf(absf(a.x - b.x), absf(a.y - b.y))
 
 
 ## `car` is heading into `other`'s path (not already driving away from it).

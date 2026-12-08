@@ -16,8 +16,10 @@ static var exhaust: Callable
 ## Each car model by name: {"node": Node3D (a template), "radius": wheel radius}.
 static var _models := {}
 
-## One material per mesh (body and each wheel), each knowing where its mesh sits in the car.
+## One material per mesh (body and each wheel), each knowing where its mesh sits in the car; and what each setting
+## was last set to (only changes are sent to the graphics chip).
 var _materials: Array[ShaderMaterial] = []
+var _params := {}
 var _body: Node3D
 ## Each wheel's pivot (at its centre) and whether it's a front one.
 var _wheels: Array[Node3D] = []
@@ -46,6 +48,9 @@ func _init() -> void:
 
 
 func _set_all(param: StringName, value: Variant) -> void:
+	if _params.has(param) and _params[param] == value:
+		return
+	_params[param] = value
 	for m in _materials:
 		m.set_shader_parameter(param, value)
 
@@ -66,6 +71,7 @@ func set_type(def: Dictionary, paint: int) -> void:
 				_wheels.append(pivot)
 				_front.append(pivot.get_meta("front"))
 		_materials.clear()
+		_params.clear()
 		for node in _body.find_children("*", "MeshInstance3D", true, false):
 			var mesh := node as MeshInstance3D
 			var material := ShaderMaterial.new()
@@ -148,11 +154,35 @@ func _animate(dt: float, moving: bool, held: bool, turn: int, accel: float) -> v
 	# Brake lights: on as it stops and while it waits; off once it's parked or moving again.
 	_since_stop = 0.0 if moving else _since_stop + dt
 	var braking := held or (not moving and _since_stop < 0.9)
-	_brake += ((1.0 if braking else 0.0) - _brake) * minf(1.0, step * 12.0)
+	var lit := 1.0 if braking else 0.0
+	_brake += (lit - _brake) * minf(1.0, step * 12.0)
+	if absf(lit - _brake) < 0.01:
+		_brake = lit
 	_set_all("brake", _brake)
 	var blink := 1.0 if sin(_time * 9.4) > 0.0 else 0.0
 	_set_all("blink_left", blink if turn > 0 else 0.0)
 	_set_all("blink_right", blink if turn < 0 else 0.0)
+
+
+## Makes every car model the town's cars use, ahead of play: each model file is read once (making one in the middle
+## of play would stall a frame).
+static func prepare(names: Array) -> void:
+	var wanted := {}
+	for n in names:
+		if not _models.has(n):
+			wanted[n] = true
+	for file in CAR_FILES:
+		if wanted.is_empty():
+			return
+		var scene := load("res://models/cars/%s.glb" % file) as PackedScene
+		if scene == null:
+			continue
+		var root := scene.instantiate()
+		for child in root.get_children():
+			if wanted.has(String(child.name)):
+				_models[String(child.name)] = _hang_wheels(child as Node3D)
+				wanted.erase(String(child.name))
+		root.free()
 
 
 ## A copy of the car model by name, standing at the origin, nose towards +z, its wheels each under a pivot at their
@@ -165,40 +195,35 @@ static func _make(name: String) -> Dictionary:
 
 
 static func _template(name: String) -> Dictionary:
-	for file in CAR_FILES:
-		var scene := load("res://models/cars/%s.glb" % file) as PackedScene
-		if scene == null:
-			continue
-		var root := scene.instantiate()
-		var base := root.find_child(name, false, false) as Node3D
-		if base == null:
-			root.free()
-			continue
-		root.remove_child(base)
-		root.free()
-		var car := Node3D.new()
-		car.name = name
-		var radius := 0.3
-		for child: Node3D in base.get_children():
-			if child is MeshInstance3D:
-				# The body.
-				base.remove_child(child)
-				child.set_meta("to_car", Projection(child.transform))
-				car.add_child(child)
-				continue
-			# A wheel (imported as a VehicleWheel3D at its centre): its meshes re-hung from a plain pivot there.
-			var pivot := Node3D.new()
-			pivot.name = child.name
-			pivot.transform = child.transform
-			pivot.set_meta("wheel", true)
-			pivot.set_meta("front", child.position.z > 0.0)
-			radius = child.transform.basis.get_scale().y
-			for part: Node3D in child.get_children():
-				child.remove_child(part)
-				part.set_meta("to_car", Projection(child.transform * part.transform))
-				pivot.add_child(part)
-			car.add_child(pivot)
-		base.free()
-		return {"node": car, "radius": radius}
+	prepare([name])
+	if _models.has(name):
+		return _models[name]
 	push_error("No car model called %s" % name)
 	return {"node": Node3D.new(), "radius": 0.3}
+
+
+## The model standing at the origin, nose towards +z, each wheel's meshes re-hung from a plain pivot at its centre
+## (imported as a VehicleWheel3D there), so they can roll and steer: {"node", "radius"}.
+static func _hang_wheels(base: Node3D) -> Dictionary:
+	var car := Node3D.new()
+	car.name = base.name
+	var radius := 0.3
+	for child: Node3D in base.get_children():
+		if child is MeshInstance3D:
+			# The body.
+			base.remove_child(child)
+			child.set_meta("to_car", Projection(child.transform))
+			car.add_child(child)
+			continue
+		var pivot := Node3D.new()
+		pivot.name = child.name
+		pivot.transform = child.transform
+		pivot.set_meta("wheel", true)
+		pivot.set_meta("front", child.position.z > 0.0)
+		radius = child.transform.basis.get_scale().y
+		for part: Node3D in child.get_children():
+			child.remove_child(part)
+			part.set_meta("to_car", Projection(child.transform * part.transform))
+			pivot.add_child(part)
+		car.add_child(pivot)
+	return {"node": car, "radius": radius}

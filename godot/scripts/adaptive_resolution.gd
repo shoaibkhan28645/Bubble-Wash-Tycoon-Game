@@ -1,21 +1,28 @@
 class_name AdaptiveResolution
 extends RefCounted
-## Lowers the picture's cost a step at a time while the frame rate stays low: the web game's rules
-## (src/render/resolution.ts), with the same numbers. On Android the first step lowers the smoothing (4x to 2x
-## multisampling: it costs less sharpness than drawing fewer pixels), the next ones the resolution. A step that
-## doesn't make the game faster is undone, and then it stops trying (the phone is busy with something else, and a
-## blurrier picture would cost sharpness for nothing), unless the game later gets clearly slower (a phone that has
-## warmed up and slowed its graphics chip). It never steps back up on its own, so it can't see-saw.
+## Lowers the picture's cost a step at a time while the game keeps running slow: the web game's rules
+## (src/render/resolution.ts), made steadier for phones. On Android the first step lowers the smoothing (4x to 2x
+## multisampling: it costs less sharpness than drawing fewer pixels), the next one the resolution, by one step only
+## (lower looked too blurry on a phone). What counts is the typical frame of a few seconds (the average once the
+## slowest tenth is set aside), so a one-off stall (something loading) doesn't count as running slow; and it takes
+## two slow stretches in a row to step. A step that doesn't make the game faster is undone, and then it stops trying
+## (the phone is busy with something else, and a blurrier picture would cost sharpness for nothing), unless the game
+## later gets clearly slower (a phone that has warmed up and slowed its graphics chip). It never steps back up.
 
-## Seconds of frames averaged before deciding.
+## The share of the slowest frames of a stretch left out of its average (stalls, not speed).
+const SET_ASIDE := 0.1
+
+## Seconds of frames looked at before deciding.
 const WINDOW := 3.0
-## The first seconds are ignored (shaders still compiling).
-const WARMUP := 4.0
+## The first seconds are ignored (still settling in).
+const WARMUP := 5.0
 const LOW_FPS := 50.0
+## Slow stretches in a row before a step down.
+const SLOW_WINDOWS := 2
 ## A step down must win at least this many frames a second to be kept.
 const MIN_GAIN := 4.0
 const STEP := 0.15
-const MIN_SCALE := 0.6
+const MIN_SCALE := 0.85
 ## After a step that didn't help, it tries again only once the game is this much slower (frames a second).
 const RETRY_DROP := 8.0
 
@@ -26,9 +33,10 @@ signal changed
 var level := 0
 ## The first step lowers the smoothing (only while it's on its best setting).
 var smoothing_first := true
-var _frames := 0
+var _times := PackedFloat32Array()
 var _time := 0.0
 var _age := 0.0
+var _slow := 0
 ## The frame rate before the last step down, while checking whether it helped (negative: none).
 var _before := -1.0
 ## The frame rate when a step down last didn't help (negative: none).
@@ -58,12 +66,17 @@ func tick(dt: float) -> void:
 	_age += dt
 	if _age < WARMUP:
 		return
-	_frames += 1
+	_times.append(dt)
 	_time += dt
 	if _time < WINDOW:
 		return
-	var fps := _frames / _time
-	_frames = 0
+	_times.sort()
+	var kept := maxi(1, int(_times.size() * (1.0 - SET_ASIDE)))
+	var sum := 0.0
+	for i in kept:
+		sum += _times[i]
+	var fps := kept / sum
+	_times.clear()
 	_time = 0.0
 	if _before >= 0.0:
 		var helped := fps - _before >= MIN_GAIN
@@ -77,8 +90,10 @@ func tick(dt: float) -> void:
 		if fps > _gave_up_at - RETRY_DROP:
 			return
 		_gave_up_at = -1.0
-	if fps >= LOW_FPS or _lowest():
+	_slow = _slow + 1 if fps < LOW_FPS else 0
+	if _slow < SLOW_WINDOWS or _lowest():
 		return
+	_slow = 0
 	_before = fps
 	level += 1
 	changed.emit()
