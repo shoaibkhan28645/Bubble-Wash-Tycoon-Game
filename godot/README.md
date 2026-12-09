@@ -36,14 +36,16 @@ xvfb-run -a godot --path . --rendering-driver opengl3 --resolution 405x720 --fix
 
 `-- --density=2.75` draws the 3D picture at the share a 440 dpi phone gets (55%), `-- --profile` adds each slow
 frame's parts to the log, and `-- --phone-test` runs the phone test from the start (on a phone: Settings, Phone
-test). It plays itself for 2 minutes, changing one thing every 10 s (hard shadows, no shadows, a 2048 shadow map, no
-smoothing, one pixel a point, no cars, no people, no words on screen, no sparks, no 3D at all), and logs how fast each
+test). It plays itself for 2 minutes, changing one thing every 10 s (hard shadows, no shadows, the rules on their own
+thread, no smoothing, one pixel a point, no cars, no people, no words on screen, no sparks, no 3D at all), and logs how fast each
 part ran (frames a second, the slowest frame, the scripts', rules' and drawing's milliseconds, the draw calls) and how
 much memory it took, as the system counts it (`MemoryProbe`: Godot can't open /proc on Android, so `cat` reads it).
 
-The rules step on a thread of their own while the main one finishes the frame: started once a frame's scripts are
-done, waited for before anything reads them again (the next frame's scripts, a touch). Each car asks the road rules
-whether to wait, and how far it may drive, every 40 ms (every third frame at 60 a second, the cars taking turns).
+The rules step at the start of each frame on the main thread. They can step on a thread of their own instead
+(`rules_beside` in `scripts/roadside.gd`), while the main one finishes the frame, but on an Adreno 618 phone that
+thread took anywhere from 4 to 14 ms a step for the same work (it seems to be kept on the slow cores), while the main
+thread's work stayed steady. Each car asks the road rules whether to wait, and how far it may drive, every 40 ms
+(every third frame at 60 a second, the cars taking turns).
 
 ## Tests
 

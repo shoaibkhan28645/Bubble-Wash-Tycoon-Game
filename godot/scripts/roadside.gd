@@ -65,18 +65,21 @@ var probe := MemoryProbe.new()
 var _test_label: Label
 ## Seconds the phone test's last line stays up once it's done.
 var _test_shown := 0.0
-## The rules' next step runs on a thread of its own while the main one finishes the frame (draws it, shows it, waits
-## for the screen): a phone's main core has the scripts, the drawing's own work and the interface to get through in a
-## frame. It starts once the frame's scripts are done, and is waited for before anything reads the rules again (the
-## next frame's scripts, a touch, the screen changing size). The picture is a step behind the stick (a sixtieth of a
-## second).
+## Where the rules step: at the start of each frame, on the main thread (as here), or, with `rules_beside`, on a
+## thread of their own while the main one finishes the frame (draws it, shows it, waits for the screen): started once
+## the frame's scripts are done, and waited for before anything reads the rules again (the next frame's scripts, a
+## touch, the screen changing size), the picture a step behind the stick. On an Adreno 618 phone (2 fast cores, 6
+## slow) the rules' thread took anywhere from 4 to 14 ms a step for the same work, while the main thread's share
+## stayed steady: Android seems to keep a thread that's busy for only part of each frame on a slow core. The phone
+## test compares the two.
+var rules_beside := false
 var _stepper := Stepper.new()
 var _rules_ms := 0.0
 ## The last step's milliseconds.
 var _step_ms := 0.0
 
 
-## The rules' thread: the same one every frame, so the phone learns it's busy and gives it a fast core.
+## The rules' thread (see `rules_beside`).
 class Stepper:
 	var rules: RoadsideRules
 	var took_us := 0
@@ -404,6 +407,13 @@ func _process(delta: float) -> void:
 	if _test == null:
 		look.tick(delta)
 	probe.poll()
+	var stepped := not rules_beside
+	if stepped:
+		var start := Time.get_ticks_usec()
+		rules.step(dt, _stick(dt))
+		_step_ms = (Time.get_ticks_usec() - start) / 1000.0
+		_rules_ms += _step_ms
+	_lap("rules")
 	_show_built()
 	_lap("built")
 	_take_fx()
@@ -437,9 +447,15 @@ func _process(delta: float) -> void:
 		if _shots.is_empty():
 			get_tree().quit()
 			return
-	# The rules' next step (see `_stepper`), with the stick as it is now.
-	var move := _autopilot.move(dt) if _autopilot != null else joystick.read()
-	_stepper.start(dt, move)
+	# The rules' next step on their thread (see `rules_beside`), with the stick as it is now. (Not in the frame the
+	# phone test moves them there: they've stepped already.)
+	if rules_beside and not stepped:
+		_stepper.start(dt, _stick(dt))
+
+
+## Where the stick is pushed (or the autopilot's).
+func _stick(dt: float) -> Vector2:
+	return _autopilot.move(dt) if _autopilot != null else joystick.read()
 
 
 ## Waits for the rules' step on their thread, if one is running.
@@ -511,7 +527,7 @@ func _apply_phone_test() -> void:
 	particles.visible = not _off("particles")
 	ui.visible = not _off("overlay")
 	view3d.disable_3d = _off("world")
-	look.shadow_map = 2048 if _off("small shadow map") else 1024
+	rules_beside = _off("rules on the main thread")
 	look.apply("shadows", "hard" if _off("soft shadows") else "off" if _off("shadows") else null)
 	look.apply("smoothing", "off" if _off("smoothing") else null)
 	look.apply("resolution", 0.0 if _off("resolution") else null)
@@ -545,8 +561,8 @@ func _stats(delta: float) -> void:
 	var memory := probe.latest
 	probe.ask()
 	_guard_memory(memory)
-	_note("%.0f fps (slowest %.0f ms): scripts %.1f ms (+ rules %.1f ms beside), drawing %.1f ms + chip %.1f ms; %d draws (%s), %d cars, %d labels, %d sparks; memory: app %s MB, graphics %s MB (Godot's count %.0f MB), phone free %s MB; %s, %s" % [
-		_frames / (BEAT - _stats_in), _slowest * 1000.0, _scripts_ms / n, _rules_ms / n, _cpu_ms / n, _gpu_ms / n,
+	_note("%.0f fps (slowest %.0f ms): scripts %.1f ms (rules %.1f ms %s), drawing %.1f ms + chip %.1f ms; %d draws (%s), %d cars, %d labels, %d sparks; memory: app %s MB, graphics %s MB (Godot's count %.0f MB), phone free %s MB; %s, %s" % [
+		_frames / (BEAT - _stats_in), _slowest * 1000.0, _scripts_ms / n, _rules_ms / n, "beside" if rules_beside else "of them", _cpu_ms / n, _gpu_ms / n,
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), _draws(), rules.pool.active.size(), labels.count(), particles.live(),
 		MemoryProbe.mb(memory, "app"), MemoryProbe.mb(memory, "graphics"), Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, MemoryProbe.mb(memory, "free"),
 		look.label("smoothing").trim_prefix("Smoothing: "), look.label("resolution").trim_prefix("Resolution: ")])
