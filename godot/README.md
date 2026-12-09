@@ -52,3 +52,8 @@ it drives.
 
 `npm run godot:test` checks the GDScript rules against the web game's (golden cases written by
 `scripts/godot-golden.ts`) and plays the trial slice with the autopilot.
+
+`godot --headless --script res://tests/rules_bench.gd` plays 300 s with the autopilot at 60 frames a second and prints
+the rules' milliseconds a frame (each 30 s, with the cars out), the slowest frame, frames where two cars overlap, angry
+customers and what got built. It's no pass or fail: run it before and after a change to the rules and compare
+(0.2.10: 0.35 ms a frame, 24 shallow overlapping frames, none deep). `BENCH_HZ` and `BENCH_SEED` change the run.
