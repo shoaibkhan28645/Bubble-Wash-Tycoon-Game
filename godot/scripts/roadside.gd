@@ -55,6 +55,8 @@ var _shot_dir := ""
 var _shots: Array[float] = []
 var _played := 0.0
 var _test: MemoryTest = null
+## The game's memory as the system counts it, read every few seconds for the log.
+var probe := MemoryProbe.new()
 var _test_label: Label
 ## Seconds the memory test's last line stays up once it's done.
 var _test_shown := 0.0
@@ -270,6 +272,7 @@ func _session_start() -> void:
 
 func _exit_tree() -> void:
 	_session_mark("closed")
+	probe.finish()
 
 
 func _session_mark(state_text: String) -> void:
@@ -293,7 +296,10 @@ func _process(delta: float) -> void:
 	# A long stall (the app was in the background) doesn't fast-forward the lot.
 	var dt := minf(delta, 0.1)
 	_lap_start()
-	look.tick(delta)
+	# (Not while the memory test sets the picture.)
+	if _test == null:
+		look.tick(delta)
+	probe.poll()
 	var move := _autopilot.move(dt) if _autopilot != null else joystick.read()
 	rules.step(dt, move)
 	_lap("rules")
@@ -334,8 +340,10 @@ func _process(delta: float) -> void:
 ## The memory test (see MemoryTest): started from the settings panel, it plays itself, switching one thing off at a
 ## time, and notes in the log how much memory each part took.
 func _start_memory_test() -> void:
-	_test = MemoryTest.new()
+	_test = MemoryTest.new(probe)
+	_test_part = -1
 	_test_shown = 0.0
+	_told_readings = false
 	if _test_label == null:
 		var layer := CanvasLayer.new()
 		layer.layer = 5
@@ -347,9 +355,12 @@ func _start_memory_test() -> void:
 		_test_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		layer.add_child(_test_label)
 	_test_label.visible = true
-	var m := MemoryTest.memory(true)
-	_note("memory test started: app %.0f MB (address space %.0f MB), graphics %.0f MB, mapped %.0f MB, phone free %.0f MB" % [m.app, m.virtual, m.graphics, m.mapped, m.free])
-	_apply_memory_test()
+	_note("memory test started")
+
+
+## The part the switches were last set for.
+var _test_part := -1
+var _told_readings := false
 
 
 func _run_memory_test(delta: float) -> void:
@@ -359,11 +370,17 @@ func _run_memory_test(delta: float) -> void:
 			_test_label.visible = _test_shown > 0.0
 		return
 	var line := _test.tick(delta)
+	if not _told_readings and not _test.first().is_empty():
+		_told_readings = true
+		var raw: String = _test.first().raw
+		_note("memory test: the system says %s" % (raw if raw != "" else "nothing"))
 	if line != "":
 		_note(line)
+	if _test.part != _test_part:
+		_test_part = _test.part
 		_apply_memory_test()
 	_test_label.text = _test.status()
-	if _test.done():
+	if _test.finished():
 		_note("memory test done")
 		_test_shown = 20.0
 		_test = null
@@ -382,7 +399,17 @@ func _apply_memory_test() -> void:
 	particles.visible = not _off("particles")
 	ui.visible = not _off("overlay")
 	sounds.mute(_off("sounds"))
-	get_viewport().disable_3d = _off("world")
+	var viewport := get_viewport()
+	viewport.disable_3d = _off("world")
+	look.apply("shadows")
+	look.apply("smoothing")
+	look.apply("resolution")
+	if _off("shadows"):
+		sun.shadow_enabled = false
+	if _off("smoothing"):
+		viewport.msaa_3d = Viewport.MSAA_DISABLED
+	if _off("scaling"):
+		viewport.scaling_3d_scale = 1.0
 
 
 ## Every 5 s, a line in the log: frames a second and the slowest frame; where the time goes (the scripts, drawing on
@@ -405,11 +432,12 @@ func _stats(delta: float) -> void:
 	if _stats_in > 0.0:
 		return
 	var n := maxi(1, _frames)
-	var memory := MemoryTest.memory()
-	_note("%.0f fps (slowest %.0f ms): scripts %.1f ms, drawing %.1f ms + chip %.1f ms; %d draws, %d cars, %d labels, %d sparks; memory: app %.0f MB, graphics %.0f MB (Godot's count %.0f MB), phone free %.0f MB; %s, %s" % [
+	var memory := probe.latest
+	probe.ask()
+	_note("%.0f fps (slowest %.0f ms): scripts %.1f ms, drawing %.1f ms + chip %.1f ms; %d draws, %d cars, %d labels, %d sparks; memory: app %s MB, graphics %s MB (Godot's count %.0f MB), phone free %s MB; %s, %s" % [
 		_frames / (BEAT - _stats_in), _slowest * 1000.0, _scripts_ms / n, _cpu_ms / n, _gpu_ms / n,
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), rules.pool.active.size(), labels.count(), particles.live(),
-		memory.app, memory.graphics, Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, memory.free,
+		MemoryProbe.mb(memory, "app"), MemoryProbe.mb(memory, "graphics"), Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, MemoryProbe.mb(memory, "free"),
 		look.label("smoothing").trim_prefix("Smoothing: "), look.label("resolution").trim_prefix("Resolution: ")])
 	_stats_in = BEAT
 	_frames = 0

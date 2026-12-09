@@ -35,9 +35,10 @@ xvfb-run -a godot --path . --rendering-driver opengl3 --resolution 405x720 --fix
 ```
 
 `-- --profile` adds each slow frame's parts to the log, and `-- --memory-test` runs the memory test from the start (on a
-phone: Settings, Memory test). It plays itself for 2¼ minutes, switching one thing off every 15 s (the people's
-animation, car paint changes, particles, the on-screen words, sound, the cars, all of 3D), and logs how much memory each
-part took; the part where it stops growing points at a leak.
+phone: Settings, Memory test). It plays itself for 2 minutes, switching one thing off every 10 s (the people's
+animation, car paint changes, particles, the on-screen words, sound, the cars, shadows, smoothing, the lower resolution,
+all of 3D), and logs how much memory each part took, as the system counts it (`MemoryProbe`: Godot can't open /proc on
+Android, so `cat` reads it); the part where it stops growing points at a leak.
 
 ## Tests
 

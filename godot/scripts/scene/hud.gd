@@ -163,7 +163,7 @@ func _build_settings() -> void:
 	_auto = _button("Play itself: off")
 	_auto.pressed.connect(func() -> void: set_autopilot(not autopilot))
 	column.add_child(_auto)
-	var test := _button("Memory test (2½ min)")
+	var test := _button("Memory test (2 min)")
 	test.pressed.connect(func() -> void:
 		_panel.visible = false
 		set_autopilot(true)
