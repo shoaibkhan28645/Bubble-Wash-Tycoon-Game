@@ -81,6 +81,7 @@ func _people() -> Array[Vector2]:
 
 ## One frame. `move`: the joystick (length 0..1; screen right = +x, screen down = +z).
 func step(dt: float, move: Vector2) -> void:
+	Car.tick += 1
 	state.play_seconds += dt
 	car_rects.clear()
 	for car in pool.active:

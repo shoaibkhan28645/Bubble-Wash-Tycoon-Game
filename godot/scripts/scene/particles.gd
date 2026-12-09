@@ -13,10 +13,11 @@ const TINTS := {
 	"smoke": ["#d9dde2", "#c4c9d0", "#e8ebee", "#b8bec6"],
 }
 const POOL := 96
+## The kinds that tumble as they fly (the round ones look the same however they're turned: their turn isn't worked out).
+const TUMBLE := {"sparkle": true, "bill": true, "confetti": true}
 
 
 class Particle:
-	var active := false
 	var fly := false
 	var pos := Vector3.ZERO
 	var vel := Vector3.ZERO
@@ -28,7 +29,8 @@ class Particle:
 	var spin := 0.0
 
 
-## Each kind: {"mesh": MultiMeshInstance3D, "items": Array[Particle]}.
+## Each kind: {"mesh": MultiMeshInstance3D, "multimesh": its MultiMesh, "alive": Array[Particle] (in the air, in
+## the order drawn), "free": Array[Particle] (the rest)}.
 var _pools := {}
 
 
@@ -99,45 +101,51 @@ func fly(kind: String, from: Vector3, to: Vector3, duration := 0.45) -> void:
 func live() -> int:
 	var n := 0
 	for kind in _pools:
-		n += _pools[kind].live
+		n += (_pools[kind].alive as Array).size()
 	return n
 
 
 func step(dt: float) -> void:
 	for kind: String in _pools:
 		var pool: Dictionary = _pools[kind]
-		var mm := (pool.mesh as MultiMeshInstance3D).multimesh
+		var alive: Array[Particle] = pool.alive
+		var mm: MultiMesh = pool.multimesh
 		# Nothing of this kind in the air, now or last frame: nothing to do.
-		if pool.live == 0 and mm.visible_instance_count == 0:
+		if alive.is_empty() and mm.visible_instance_count == 0:
 			continue
-		var n := 0
-		for p: Particle in pool.items:
-			if not p.active:
-				continue
+		var free: Array[Particle] = pool.free
+		var gravity: float = GRAVITY[kind]
+		var keep := maxf(0.0, 1.0 - dt * DRAG.get(kind, 0.0))
+		var tumble := TUMBLE.has(kind)
+		var smoke := kind == "smoke"
+		var i := 0
+		while i < alive.size():
+			var p := alive[i]
 			p.age += dt
 			if p.age >= p.life:
-				p.active = false
-				pool.live -= 1
+				# Gone: the last one in the air takes its place.
+				alive[i] = alive.back()
+				alive.pop_back()
+				free.append(p)
 				continue
 			var t := p.age / p.life
 			if p.fly:
 				p.pos = p.from.lerp(p.to, t)
 				p.pos.y += sin(t * PI) * 1.2
 			else:
-				p.vel.y += GRAVITY[kind] * dt
-				if DRAG.has(kind):
-					p.vel *= maxf(0.0, 1.0 - dt * DRAG[kind])
+				p.vel.y += gravity * dt
+				p.vel *= keep
 				p.pos += p.vel * dt
 			# Smoke swells as it drifts, then thins away; the rest shrink as they fall.
-			var scale := p.size * (1.0 if p.fly else ((0.5 + 1.8 * t) * (1.0 - t * t) if kind == "smoke" else 1.0 - t * t))
-			var basis := Basis.from_euler(Vector3(p.spin * p.age, p.spin * p.age * 0.7, 0), EULER_ORDER_XYZ).scaled(Vector3.ONE * maxf(0.001, scale))
-			mm.set_instance_transform(n, Transform3D(basis, p.pos))
-			n += 1
-		if n == 0 and mm.visible_instance_count == 0:
-			continue
-		mm.visible_instance_count = n
+			var s := maxf(0.001, p.size * (1.0 if p.fly else ((0.5 + 1.8 * t) * (1.0 - t * t) if smoke else 1.0 - t * t)))
+			var size := Vector3(s, s, s)
+			var turn := p.spin * p.age
+			var basis := Basis.from_euler(Vector3(turn, turn * 0.7, 0), EULER_ORDER_XYZ).scaled(size) if tumble else Basis.from_scale(size)
+			mm.set_instance_transform(i, Transform3D(basis, p.pos))
+			i += 1
+		mm.visible_instance_count = alive.size()
 		# Kinds with nothing flying aren't drawn.
-		pool.mesh.visible = n > 0
+		pool.mesh.visible = not alive.is_empty()
 
 
 func _add_kind(kind: String, mesh: Mesh, material: Material) -> void:
@@ -158,22 +166,23 @@ func _add_kind(kind: String, mesh: Mesh, material: Material) -> void:
 	# They fly anywhere: never culled.
 	node.custom_aabb = AABB(Vector3(-500, -50, -500), Vector3(1000, 200, 1000))
 	add_child(node)
-	var items: Array[Particle] = []
+	var free: Array[Particle] = []
 	for i in POOL:
-		items.append(Particle.new())
-	_pools[kind] = {"mesh": node, "items": items, "live": 0}
+		free.append(Particle.new())
+	var alive: Array[Particle] = []
+	_pools[kind] = {"mesh": node, "multimesh": mm, "alive": alive, "free": free}
 
 
 func _take(kind: String) -> Particle:
 	var pool: Dictionary = _pools[kind]
-	for p: Particle in pool.items:
-		if not p.active:
-			pool.live += 1
-			p.active = true
-			p.age = 0.0
-			p.spin = (randf() - 0.5) * 12.0
-			return p
-	return null
+	var free: Array[Particle] = pool.free
+	if free.is_empty():
+		return null
+	var p: Particle = free.pop_back()
+	(pool.alive as Array[Particle]).append(p)
+	p.age = 0.0
+	p.spin = (randf() - 0.5) * 12.0
+	return p
 
 
 ## Unlit, coloured per particle (`base` times its tint); see-through below `alpha` 1.

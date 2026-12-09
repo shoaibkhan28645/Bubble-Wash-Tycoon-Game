@@ -96,7 +96,8 @@ func blocked(car: Car) -> bool:
 	_waiting_on.erase(car)
 	var passing: Car = _passing.get(car)
 	_passing.erase(car)
-	var ahead := _sweep(car, LOOK)
+	# Its way ahead, worked out once a car is near enough to be in it.
+	var ahead: Array = []
 	# About to pull into a lane of the road: it waits for a gap in the traffic along that lane, rather than pull out
 	# in front of a car and stop across its way. (The lanes it's pulling into are worked out only once there's a car
 	# about that could be coming along one.)
@@ -113,7 +114,10 @@ func blocked(car: Car) -> bool:
 		var size: float = reach + other.def.size[2] + other.def.size[0]
 		# Anything in its path holds it up, moving or standing. Cars stuck in a ring each waiting on the next
 		# (gridlock) for a few seconds: the one that came first eases through, all the way past.
-		if gap <= size + LOOK + CAR_GAP and _hit_index(car, ahead, other) >= 0:
+		var close := gap <= size + LOOK + CAR_GAP
+		if close and ahead.is_empty():
+			ahead = _sweep(car, LOOK)
+		if close and _hit_index(car, ahead, other) >= 0:
 			if other == passing or (car.held_for > GRIDLOCK and _ring_back(other, car)):
 				_passing[car] = other
 				continue
@@ -192,7 +196,8 @@ func room(car: Car, speed: float) -> float:
 		# (A hair over, so it always comes on far enough for blocked() to hold it.)
 		if rel.x > 0.0 and rel.y < width / 2 + PERSON_SIDE and rel.x - stop < look:
 			best = minf(best, maxf(0.0, rel.x - stop) + 0.02)
-	var ahead := _sweep(car, look)
+	# Its way ahead, worked out once a car is near enough to be in it.
+	var ahead: Array = []
 	var passing: Car = _passing.get(car)
 	var reach := look + length
 	for other: Car in _cars.call():
@@ -202,6 +207,8 @@ func room(car: Car, speed: float) -> float:
 		var span: float = reach + other.def.size[2]
 		if absf(o.x - p.x) > span or absf(o.y - p.y) > span:
 			continue
+		if ahead.is_empty():
+			ahead = _sweep(car, look)
 		var i := _hit_index(car, ahead, other)
 		if i < 0:
 			continue

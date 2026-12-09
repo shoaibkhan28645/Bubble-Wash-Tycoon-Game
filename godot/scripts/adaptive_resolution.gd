@@ -18,11 +18,12 @@ const SET_ASIDE := 0.1
 const WINDOW := 3.0
 ## The first seconds are ignored (still settling in).
 const WARMUP := 5.0
-const LOW_FPS := 50.0
+## Slower than this counts as slow (the aim is 60: a phone at 53 a second is held back by something).
+const LOW_FPS := 56.0
 ## Slow stretches in a row before a step down.
 const SLOW_WINDOWS := 2
 ## A step down must win at least this many frames a second to be kept.
-const MIN_GAIN := 4.0
+const MIN_GAIN := 3.0
 const STEP := 0.15
 const MIN_SCALE := 0.85
 ## After a step that didn't help, it tries again only once the game is this much slower (frames a second).

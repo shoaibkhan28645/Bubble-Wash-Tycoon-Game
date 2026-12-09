@@ -31,6 +31,8 @@ func storm_off(car: Car) -> void:
 	car.off_map = true
 	car.state = Car.ANGRY
 	car.timer = 0.0
+	# (It drives no more: nothing owed to draw.)
+	car.owed = 0.0
 	if not _cars.has(car):
 		_cars.append(car)
 	_fx.sound("honk")

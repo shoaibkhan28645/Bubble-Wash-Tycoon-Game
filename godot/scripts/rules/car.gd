@@ -97,10 +97,21 @@ var anim_turn := 0
 var anim_accel := 0.0
 ## For the road rules: whatever changes its way makes them work it out again.
 var route_version := 0
-## The road rules are asked whether it must wait, and how far it can go, every ASK_EVERY seconds (every third frame at
-## 60 a second; the cars take turns: asking is most of the rules' work, which a phone does in several milliseconds a
-## frame); in between it goes by the last answers, the room less the way it has come since. As the web game playing
-## at 20 frames a second. Frames longer than ASK_ALWAYS (a slow phone) ask every time.
+## At 60 frames a second a car drives every other frame, both frames' time at once (half the cars one frame, the rest
+## the next, by serial): as the rules stepping 30 times a second, as the tests play. It's most of the rules' work,
+## which a phone does in several milliseconds a frame. In between, it's drawn `owed` seconds further on, going as it
+## was. In frames longer than HALF_RATE_BELOW, it drives every frame.
+const HALF_RATE_BELOW := 1.0 / 45.0
+## The rules' frames so far (RoadsideRules.step counts them).
+static var tick := 0
+## Every car drives every frame, however short (the phone test's comparison).
+static var every_frame := false
+## Seconds since it last drove (in a frame it sat out), and how fast it was turning then (radians a second).
+var owed := 0.0
+var turning := 0.0
+## The road rules are asked whether it must wait, and how far it can go, every ASK_EVERY seconds (every other time it
+## drives, at 60 frames a second; the cars take turns); in between it goes by the last answers, the room less the way
+## it has come since. Frames longer than ASK_ALWAYS (a slow phone) ask every time.
 const ASK_EVERY := 0.04
 const ASK_ALWAYS := 1.0 / 30.0
 ## Seconds since it last asked.
@@ -191,7 +202,8 @@ func spawn(car_def: Dictionary, at: Vector2, approach: Array, goal: Vector2, pay
 	_asked_route = -1
 	_room_good = false
 	# (Spread out, so the cars don't all ask in the same frame.)
-	_since_ask = (serial % 3) / 60.0
+	_since_ask = 0.034 if (serial >> 1) & 1 == 1 else 0.0
+	owed = 0.0
 	visible = true
 	var first: Vector2 = approach[0] if not approach.is_empty() else goal
 	heading = Geo.heading(first - at)
@@ -267,6 +279,12 @@ func _reach() -> void:
 ## its way, easing off in good time for a car or a person it will have to stop for (the road rules say how much room
 ## it has, and when it must wait), and steering smoothly round.
 func update(dt: float, speed: float) -> void:
+	if owed == 0.0 and dt < HALF_RATE_BELOW and (tick + serial) & 1 == 1 and not every_frame:
+		owed = dt
+		return
+	dt += owed
+	owed = 0.0
+	turning = 0.0
 	var next: Variant = next_point()
 	_since_ask += dt
 	var ask := next == null or rules == null or route_version != _asked_route or dt > ASK_ALWAYS or _since_ask >= ASK_EVERY
@@ -312,7 +330,9 @@ func update(dt: float, speed: float) -> void:
 		var ahead: Vector2 = aim(STEER_LOOK) if aim(STEER_LOOK) != null else next
 		var d := ahead - position
 		if d.length() > 0.05:
-			heading += Geo.turn(heading, Geo.heading(d)) * minf(1.0, dt * TURN_RATE)
+			var turn := Geo.turn(heading, Geo.heading(d)) * minf(1.0, dt * TURN_RATE)
+			heading += turn
+			turning = turn / dt
 	var accel := (vel - before) / maxf(dt, 1e-3)
 	_animate(dt, vel > 0.2, braking or accel < -1.5, _turn_ahead(), accel)
 

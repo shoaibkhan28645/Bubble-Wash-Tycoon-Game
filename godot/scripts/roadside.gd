@@ -65,65 +65,10 @@ var probe := MemoryProbe.new()
 var _test_label: Label
 ## Seconds the phone test's last line stays up once it's done.
 var _test_shown := 0.0
-## Where the rules step: at the start of each frame, on the main thread (as here), or, with `rules_beside`, on a
-## thread of their own while the main one finishes the frame (draws it, shows it, waits for the screen): started once
-## the frame's scripts are done, and waited for before anything reads the rules again (the next frame's scripts, a
-## touch, the screen changing size), the picture a step behind the stick. On an Adreno 618 phone (2 fast cores, 6
-## slow) the rules' thread took anywhere from 4 to 14 ms a step for the same work, while the main thread's share
-## stayed steady: Android seems to keep a thread that's busy for only part of each frame on a slow core. The phone
-## test compares the two.
-var rules_beside := false
-var _stepper := Stepper.new()
+## The rules' milliseconds this beat (see `_stats`).
 var _rules_ms := 0.0
 ## The last step's milliseconds.
 var _step_ms := 0.0
-
-
-## The rules' thread (see `rules_beside`).
-class Stepper:
-	var rules: RoadsideRules
-	var took_us := 0
-	var _thread := Thread.new()
-	var _go := Semaphore.new()
-	var _done := Semaphore.new()
-	var _busy := false
-	var _quit := false
-	var _dt := 0.0
-	var _move := Vector2.ZERO
-
-	## Starts a step on the rules' thread.
-	func start(dt: float, move: Vector2) -> void:
-		if not _thread.is_started():
-			_thread.start(_loop, Thread.PRIORITY_HIGH)
-		_dt = dt
-		_move = move
-		_busy = true
-		_go.post()
-
-	## Waits for the step started last, if it's still going. True if there was one.
-	func finish() -> bool:
-		if not _busy:
-			return false
-		_done.wait()
-		_busy = false
-		return true
-
-	func stop() -> void:
-		finish()
-		if _thread.is_started():
-			_quit = true
-			_go.post()
-			_thread.wait_to_finish()
-
-	func _loop() -> void:
-		while true:
-			_go.wait()
-			if _quit:
-				return
-			var start := Time.get_ticks_usec()
-			rules.step(_dt, _move)
-			took_us = Time.get_ticks_usec() - start
-			_done.post()
 
 
 func _ready() -> void:
@@ -142,7 +87,6 @@ func _ready() -> void:
 	_props = (load("res://models/buildings/props.glb") as PackedScene).instantiate()
 
 	rules = RoadsideRules.new(state)
-	_stepper.rules = rules
 	hero = PersonView.new("tycoon", look)
 	add_child(hero)
 	cash_view = CashView.new(rules.cash)
@@ -192,7 +136,6 @@ func _ready() -> void:
 
 
 func _notification(what: int) -> void:
-	_finish_step()
 	# Back from the background: nobody's finger is down any more.
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
 		joystick.reset()
@@ -340,8 +283,6 @@ func _session_start() -> void:
 
 
 func _exit_tree() -> void:
-	_finish_step()
-	_stepper.stop()
 	_session_mark("closed")
 	probe.finish()
 
@@ -382,7 +323,6 @@ func _view_scale() -> Vector2:
 
 
 func _refit() -> void:
-	_finish_step()
 	if look != null:
 		look.apply("resolution")
 	var screen := get_viewport().get_visible_rect().size
@@ -390,12 +330,7 @@ func _refit() -> void:
 	rig.refit(screen)
 
 
-func _input(_event: InputEvent) -> void:
-	_finish_step()
-
-
 func _process(delta: float) -> void:
-	_finish_step()
 	if _warm_left > 0:
 		_warm_frame()
 		return
@@ -407,12 +342,10 @@ func _process(delta: float) -> void:
 	if _test == null:
 		look.tick(delta)
 	probe.poll()
-	var stepped := not rules_beside
-	if stepped:
-		var start := Time.get_ticks_usec()
-		rules.step(dt, _stick(dt))
-		_step_ms = (Time.get_ticks_usec() - start) / 1000.0
-		_rules_ms += _step_ms
+	var start := Time.get_ticks_usec()
+	rules.step(dt, _autopilot.move(dt) if _autopilot != null else joystick.read())
+	_step_ms = (Time.get_ticks_usec() - start) / 1000.0
+	_rules_ms += _step_ms
 	_lap("rules")
 	_show_built()
 	_lap("built")
@@ -447,23 +380,6 @@ func _process(delta: float) -> void:
 		if _shots.is_empty():
 			get_tree().quit()
 			return
-	# The rules' next step on their thread (see `rules_beside`), with the stick as it is now. (Not in the frame the
-	# phone test moves them there: they've stepped already.)
-	if rules_beside and not stepped:
-		_stepper.start(dt, _stick(dt))
-
-
-## Where the stick is pushed (or the autopilot's).
-func _stick(dt: float) -> Vector2:
-	return _autopilot.move(dt) if _autopilot != null else joystick.read()
-
-
-## Waits for the rules' step on their thread, if one is running.
-func _finish_step() -> void:
-	if not _stepper.finish():
-		return
-	_step_ms = _stepper.took_us / 1000.0
-	_rules_ms += _step_ms
 
 
 ## The phone test (see PhoneTest): started from the settings panel, it plays itself, changing one thing at a time,
@@ -527,15 +443,15 @@ func _apply_phone_test() -> void:
 	particles.visible = not _off("particles")
 	ui.visible = not _off("overlay")
 	view3d.disable_3d = _off("world")
-	rules_beside = _off("rules on the main thread")
+	Car.every_frame = _off("cars driving every other frame")
 	look.apply("shadows", "hard" if _off("soft shadows") else "off" if _off("shadows") else null)
 	look.apply("smoothing", "off" if _off("smoothing") else null)
 	look.apply("resolution", 0.0 if _off("resolution") else null)
 
 
-## Every 5 s, a line in the log: frames a second and the slowest frame; where the time goes (the scripts, the rules on
-## their own core beside them, drawing on the processor, drawing on the graphics chip, each a frame on average); what's
-## out (draw calls, cars, labels, particles); the graphics memory in use; the picture settings.
+## Every 5 s, a line in the log: frames a second and the slowest frame; where the time goes (the scripts, the rules
+## among them, drawing on the processor, drawing on the graphics chip, each a frame on average); what's out (draw
+## calls, cars, labels, particles); the graphics memory in use; the picture settings.
 const BEAT := 5.0
 
 
@@ -561,8 +477,8 @@ func _stats(delta: float) -> void:
 	var memory := probe.latest
 	probe.ask()
 	_guard_memory(memory)
-	_note("%.0f fps (slowest %.0f ms): scripts %.1f ms (rules %.1f ms %s), drawing %.1f ms + chip %.1f ms; %d draws (%s), %d cars, %d labels, %d sparks; memory: app %s MB, graphics %s MB (Godot's count %.0f MB), phone free %s MB; %s, %s" % [
-		_frames / (BEAT - _stats_in), _slowest * 1000.0, _scripts_ms / n, _rules_ms / n, "beside" if rules_beside else "of them", _cpu_ms / n, _gpu_ms / n,
+	_note("%.0f fps (slowest %.0f ms): scripts %.1f ms (rules %.1f ms of them), drawing %.1f ms + chip %.1f ms; %d draws (%s), %d cars, %d labels, %d sparks; memory: app %s MB, graphics %s MB (Godot's count %.0f MB), phone free %s MB; %s, %s" % [
+		_frames / (BEAT - _stats_in), _slowest * 1000.0, _scripts_ms / n, _rules_ms / n, _cpu_ms / n, _gpu_ms / n,
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), _draws(), rules.pool.active.size(), labels.count(), particles.live(),
 		MemoryProbe.mb(memory, "app"), MemoryProbe.mb(memory, "graphics"), Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, MemoryProbe.mb(memory, "free"),
 		look.label("smoothing").trim_prefix("Smoothing: "), look.label("resolution").trim_prefix("Resolution: ")])

@@ -92,8 +92,10 @@ func set_clean(dirt: String, clean: float) -> void:
 ## Draws the car where the rules have it, and plays a frame of its life.
 func show_car(car: Car, dt: float) -> void:
 	visible = car.visible
-	position = Vector3(car.position.x, 0, car.position.y)
-	rotation.y = car.heading
+	# Where it is now: on from where it last drove, if it sat this frame out (see Car.owed).
+	var at := car.position + Vector2(sin(car.heading), cos(car.heading)) * (car.vel * car.owed)
+	position = Vector3(at.x, 0, at.y)
+	rotation.y = car.heading + car.turning * car.owed
 	scale = Vector3.ONE * car.scale
 	set_clean(car.def.dirt, car.look_clean)
 	_animate(dt, car.anim_moving, car.anim_braking, car.anim_turn, car.anim_accel)

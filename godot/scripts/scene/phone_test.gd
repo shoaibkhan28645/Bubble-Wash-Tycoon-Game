@@ -1,9 +1,9 @@
 class_name PhoneTest
 extends RefCounted
 ## A test for finding what slows a phone down (and what fills its memory): while the game plays itself, each part
-## changes one thing for a while (hard shadows or none, the rules on their own thread, no smoothing, a lower resolution,
-## no cars, no people, no words on screen, no sparks, no 3D at all) and notes how fast the game ran meanwhile, where the time went, and how
-## much memory was taken (read by a MemoryProbe at each part's start and end). Started from the settings panel; its
+## changes one thing for a while (hard shadows or none, cars driving every frame, no smoothing, a lower resolution, no
+## cars, no people, no words on screen, no sparks, no 3D at all) and notes how fast the game ran meanwhile, where the
+## time went, and how much memory was taken (read by a MemoryProbe at each part's start and end). Started from the settings panel; its
 ## findings go to the log.
 
 const PART_SECONDS := 10.0
@@ -14,7 +14,7 @@ const PARTS := [
 	["as it is", ""],
 	["hard shadows", "soft shadows"],
 	["no shadows", "shadows"],
-	["rules on their own thread", "rules on the main thread"],
+	["cars driving every frame (as before 0.2.10)", "cars driving every other frame"],
 	["no smoothing", "smoothing"],
 	["lower resolution (1 pixel a point)", "resolution"],
 	["no cars", "cars"],
@@ -71,8 +71,8 @@ func first() -> Dictionary:
 	return _readings[0] if not _readings.is_empty() else {}
 
 
-## A frame's figures, for the running part's speed: its length, and the milliseconds the scripts (the rules among them,
-## unless on their own thread), the rules, and drawing (on the processor) took; the draw calls.
+## A frame's figures, for the running part's speed: its length, and the milliseconds the scripts (the rules among
+## them), the rules, and drawing (on the processor) took; the draw calls.
 func measure(delta: float, scripts_ms: float, rules_ms: float, drawing_ms: float, draws: int) -> void:
 	if done() or _left > PART_SECONDS - SETTLE:
 		return
