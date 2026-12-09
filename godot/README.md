@@ -43,7 +43,7 @@ much memory it took, as the system counts it (`MemoryProbe`: Godot can't open /p
 
 The rules step on a thread of their own while the main one finishes the frame: started once a frame's scripts are
 done, waited for before anything reads them again (the next frame's scripts, a touch). Each car asks the road rules
-whether to wait, and how far it may drive, every other frame (half the cars each frame).
+whether to wait, and how far it may drive, every 40 ms (every third frame at 60 a second, the cars taking turns).
 
 ## Tests
 

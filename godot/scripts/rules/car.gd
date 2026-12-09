@@ -97,12 +97,14 @@ var anim_turn := 0
 var anim_accel := 0.0
 ## For the road rules: whatever changes its way makes them work it out again.
 var route_version := 0
-## The road rules are asked whether it must wait, and how far it can go, every other frame (the cars take turns, half
-## of them each frame: asking is most of the rules' work, which a phone does in a few milliseconds a frame); in between
-## it goes by the last answers, the room less the way it has come since. As the web game playing at 30 frames a second.
-## Frames longer than ASK_ALWAYS (a slow phone) ask every time.
-const ASK_ALWAYS := 1.0 / 45.0
-var _frames := 0
+## The road rules are asked whether it must wait, and how far it can go, every ASK_EVERY seconds (every third frame at
+## 60 a second; the cars take turns: asking is most of the rules' work, which a phone does in several milliseconds a
+## frame); in between it goes by the last answers, the room less the way it has come since. As the web game playing
+## at 20 frames a second. Frames longer than ASK_ALWAYS (a slow phone) ask every time.
+const ASK_EVERY := 0.04
+const ASK_ALWAYS := 1.0 / 30.0
+## Seconds since it last asked.
+var _since_ask := 0.0
 ## The route it was last asked about (a new route is asked about at once), what held it, its room then and whether
 ## that's still good, and how far it has come since.
 var _asked_route := -1
@@ -188,6 +190,8 @@ func spawn(car_def: Dictionary, at: Vector2, approach: Array, goal: Vector2, pay
 	position = at
 	_asked_route = -1
 	_room_good = false
+	# (Spread out, so the cars don't all ask in the same frame.)
+	_since_ask = (serial % 3) / 60.0
 	visible = true
 	var first: Vector2 = approach[0] if not approach.is_empty() else goal
 	heading = Geo.heading(first - at)
@@ -264,11 +268,12 @@ func _reach() -> void:
 ## it has, and when it must wait), and steering smoothly round.
 func update(dt: float, speed: float) -> void:
 	var next: Variant = next_point()
-	_frames += 1
-	var ask := next == null or rules == null or route_version != _asked_route or dt > ASK_ALWAYS or (_frames + serial) % 2 == 0
+	_since_ask += dt
+	var ask := next == null or rules == null or route_version != _asked_route or dt > ASK_ALWAYS or _since_ask >= ASK_EVERY
 	# Something in the way: wait for it to clear. Giving way, or coming up slowly behind a car, it brakes to a stop
 	# (there's room to); for a person in front, it stops at once.
 	if ask:
+		_since_ask = 0.0
 		_asked_route = route_version
 		held = next != null and rules != null and rules.blocked(self)
 		_hold = (rules.hold_of(self) if rules != null else "car") if held else ""

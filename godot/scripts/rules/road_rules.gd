@@ -35,6 +35,8 @@ const EASE := 10.0
 ## A car about to drive onto the road looks this far along its way; the traffic along the road, this far ahead.
 const JOIN_LOOK := 5.0
 const JOIN_AHEAD := 10.0
+## How often along its way a car looks at which lane it'll be in (lanes are wider than this).
+const JOIN_SAMPLE := 1.0
 
 ## () -> Array[Car]: every car out; () -> Array[Vector2]: where the people are; (Vector2) -> String: the road lane
 ## a point is in ("" for none); () -> Variant: where the hero is (always waited for), or null.
@@ -121,17 +123,15 @@ func blocked(car: Car) -> bool:
 		var near := other.position.distance_to(p) < JOIN_AHEAD + JOIN_LOOK + length
 		if near and not other.held and not joins_known:
 			joins_known = true
-			var here: String = _lane_at.call(_tip(p, dir, length / 2))
-			entry = _sweep(car, JOIN_LOOK)
-			for body in entry:
-				var lane_ahead: String = _lane_at.call(_tip(body.at, body.dir, body.hl))
-				if lane_ahead != "" and lane_ahead != here:
-					joining[lane_ahead] = true
+			joining = _joining(car, dir, length)
 		var lane: String = _lane_at.call(other.position) if not joining.is_empty() and near and not other.held else ""
-		if lane != "" and joining.has(lane) and _heading(other) != null and _crosses(_sweep(other, JOIN_AHEAD), entry):
-			_waiting_on[car] = other
-			is_held = true
-			continue
+		if lane != "" and joining.has(lane) and _heading(other) != null:
+			if entry.is_empty():
+				entry = _sweep(car, JOIN_LOOK)
+			if _crosses(_sweep(other, JOIN_AHEAD), entry):
+				_waiting_on[car] = other
+				is_held = true
+				continue
 		# Give way to a car that came on earlier and is about to drive through where this one is heading, unless this
 		# car is already in its path (then it carries on and clears it), or that car is held up itself.
 		if gap > size + YIELD_AHEAD + CAR_GAP + YIELD_SIDE:
@@ -146,6 +146,26 @@ func blocked(car: Car) -> bool:
 	if is_held:
 		_holds[car] = "way"
 	return is_held
+
+
+## The lanes of the road a car's nose will be in over its next JOIN_LOOK of route (looked at every JOIN_SAMPLE), other
+## than the one it's in now: the lanes it's pulling into.
+func _joining(car: Car, dir: Vector2, length: float) -> Dictionary:
+	var here: String = _lane_at.call(_tip(car.position, dir, length / 2))
+	var out := {}
+	var nose := length / 2 + CAR_GAP
+	var s := STEP
+	while true:
+		var at: Variant = car.aim(s + nose)
+		if at == null:
+			break
+		var lane: String = _lane_at.call(at)
+		if lane != "" and lane != here:
+			out[lane] = true
+		if s >= JOIN_LOOK:
+			break
+		s = minf(JOIN_LOOK, s + JOIN_SAMPLE)
+	return out
 
 
 ## What held a car up last time: "person", "car", "way", or "" (nothing).
@@ -322,8 +342,23 @@ static func _tip(at: Vector2, dir: Vector2, hl: float) -> Vector2:
 
 
 static func _crosses(a: Array, b: Array) -> bool:
+	if a.is_empty() or b.is_empty():
+		return false
+	# The box round all of `b`'s bodies, and the furthest any of them reaches: a body of `a` further off than that
+	# can't touch any of them (their tests are skipped; the answer is the same).
+	var low := Vector2.INF
+	var high := -Vector2.INF
+	var b_reach := 0.0
+	for y: Dictionary in b:
+		low = low.min(y.at)
+		high = high.max(y.at)
+		b_reach = maxf(b_reach, y.hl + y.hw)
 	for x: Dictionary in a:
 		var x_reach: float = x.hl + x.hw
+		var at: Vector2 = x.at
+		var gap := x_reach + b_reach
+		if at.x < low.x - gap or at.x > high.x + gap or at.y < low.y - gap or at.y > high.y + gap:
+			continue
 		for y: Dictionary in b:
 			# Further apart than both bodies' reach: no overlap (the exact test is skipped).
 			if (x.at as Vector2).distance_to(y.at) > x_reach + y.hl + y.hw:
