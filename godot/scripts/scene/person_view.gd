@@ -59,7 +59,7 @@ func show_at(at: Vector2, heading: float, ground_speed: float, scrubbing := fals
 		_play("interact-right" if scrubbing else "idle", 1.0)
 
 
-## Freezes the person mid-pose (for the memory test), or lets them move again.
+## Freezes the person mid-pose (for the phone test), or lets them move again.
 func hold(on: bool) -> void:
 	if _player == null or on == _held:
 		return

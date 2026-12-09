@@ -96,14 +96,11 @@ func blocked(car: Car) -> bool:
 	_passing.erase(car)
 	var ahead := _sweep(car, LOOK)
 	# About to pull into a lane of the road: it waits for a gap in the traffic along that lane, rather than pull out
-	# in front of a car and stop across its way.
-	var here: String = _lane_at.call(_tip(p, dir, length / 2))
-	var entry := _sweep(car, JOIN_LOOK)
+	# in front of a car and stop across its way. (The lanes it's pulling into are worked out only once there's a car
+	# about that could be coming along one.)
+	var entry: Array = []
 	var joining := {}
-	for body in entry:
-		var lane: String = _lane_at.call(_tip(body.at, body.dir, body.hl))
-		if lane != "" and lane != here:
-			joining[lane] = true
+	var joins_known := false
 	var is_held := false
 	# (Cars further apart than this can't touch within the stretches checked: their tests are skipped.)
 	var reach := length + width
@@ -122,6 +119,14 @@ func blocked(car: Car) -> bool:
 			_holds[car] = "car"
 			return true
 		var near := other.position.distance_to(p) < JOIN_AHEAD + JOIN_LOOK + length
+		if near and not other.held and not joins_known:
+			joins_known = true
+			var here: String = _lane_at.call(_tip(p, dir, length / 2))
+			entry = _sweep(car, JOIN_LOOK)
+			for body in entry:
+				var lane_ahead: String = _lane_at.call(_tip(body.at, body.dir, body.hl))
+				if lane_ahead != "" and lane_ahead != here:
+					joining[lane_ahead] = true
 		var lane: String = _lane_at.call(other.position) if not joining.is_empty() and near and not other.held else ""
 		if lane != "" and joining.has(lane) and _heading(other) != null and _crosses(_sweep(other, JOIN_AHEAD), entry):
 			_waiting_on[car] = other

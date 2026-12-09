@@ -115,8 +115,11 @@ func tick(dt: float) -> void:
 		adaptive.tick(dt)
 
 
-func apply(setting: String) -> void:
-	var option = OPTIONS[setting][pick[setting]]
+## Puts a setting's picked option on, or `option` instead (for the phone test; for the resolution, 0.0 is one pixel a
+## point).
+func apply(setting: String, option: Variant = null) -> void:
+	if option == null:
+		option = OPTIONS[setting][pick[setting]]
 	match setting:
 		"smoothing":
 			_viewport.msaa_3d = Viewport.MSAA_DISABLED if smoothing_leaks else MSAA[_auto_smoothing() if option == "auto" else option]
@@ -124,10 +127,10 @@ func apply(setting: String) -> void:
 			if _viewport is SubViewport:
 				# The 3D picture is drawn at this size, then stretched over the screen (see the scene's `view`).
 				_viewport.scaling_3d_scale = 1.0
-				(_viewport as SubViewport).size = Vector2i((Vector2(DisplayServer.window_get_size()) * _share()).round())
+				(_viewport as SubViewport).size = Vector2i((Vector2(DisplayServer.window_get_size()) * _share(option)).round())
 			else:
 				_viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-				_viewport.scaling_3d_scale = _share()
+				_viewport.scaling_3d_scale = _share(option)
 		"shadows":
 			_sun.shadow_enabled = option != "off"
 			var soft: bool = option == "soft"
@@ -147,12 +150,13 @@ func _auto_smoothing() -> String:
 	return "2x" if adaptive.smoothing_lowered() else "4x"
 
 
-## The share of the screen's width the 3D view is drawn at: chosen, or the web game's (1.5 pixels per point at most,
-## times the automatic step, never under one pixel per point).
-func _share() -> float:
-	var option = OPTIONS.resolution[pick.resolution]
+## The share of the screen's width the 3D view is drawn at: chosen (0.0: one pixel a point), or the web game's (1.5
+## pixels per point at most, times the automatic step, never under one pixel per point).
+func _share(option: Variant = null) -> float:
+	if option == null:
+		option = OPTIONS.resolution[pick.resolution]
 	if option is float:
-		return option
+		return option if option > 0.0 else 1.0 / _density
 	return clampf(minf(1.0, MAX_PIXEL_RATIO / _density) * adaptive.scale(), 1.0 / _density, 1.0)
 
 

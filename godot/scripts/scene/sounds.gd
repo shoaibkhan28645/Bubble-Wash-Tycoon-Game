@@ -17,7 +17,6 @@ var _music_tween: Tween
 var _time := 0.0
 var _squeak_in := 0.0
 var _spray_in := 0.3
-var muted := false
 
 
 func _ready() -> void:
@@ -46,17 +45,8 @@ func music(track: String) -> void:
 	_music.play()
 
 
-## Silences everything (for the memory test), or lets it play again.
-func mute(on: bool) -> void:
-	muted = on
-	_music.stream_paused = on
-	if on:
-		for v in _voices:
-			v.stop()
-
-
 func play(name: String, level := 1.0) -> void:
-	if muted or level < 0.05 or not _def.sounds.has(name):
+	if level < 0.05 or not _def.sounds.has(name):
 		return
 	var def: Dictionary = _def.sounds[name]
 	if _time - _last.get(name, -INF) < def.gap:
@@ -93,7 +83,7 @@ func play(name: String, level := 1.0) -> void:
 ## Sponge squeaks while the hero scrubs.
 func wash(dt: float, scrubbing: bool) -> void:
 	_time += dt
-	if not scrubbing or muted:
+	if not scrubbing:
 		_squeak_in = 0.0
 		_spray_in = 0.3
 		return

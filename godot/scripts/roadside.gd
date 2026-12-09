@@ -59,12 +59,31 @@ var _played := 0.0
 ## 300 KB a frame together with smoothing on an Adreno 618 phone, until Android closed the game (found with the memory
 ## test); drawn this way, smoothing takes the path that didn't leak there (full size, smoothed).
 var view3d := SubViewport.new()
-var _test: MemoryTest = null
+var _test: PhoneTest = null
 ## The game's memory as the system counts it, read every few seconds for the log.
 var probe := MemoryProbe.new()
 var _test_label: Label
-## Seconds the memory test's last line stays up once it's done.
+## Seconds the phone test's last line stays up once it's done.
 var _test_shown := 0.0
+## The rules' next step runs on another core while this frame is drawn (a phone's main core has the scripts, the
+## drawing's own work and the interface to get through in a frame): started once the frame's scripts are done, and
+## waited for once it's drawn, before any touch is handled or anything is shown. The picture is a step behind the
+## stick (a sixtieth of a second).
+var _stepper := Stepper.new()
+var _step_task := -1
+var _rules_ms := 0.0
+## The last step's milliseconds.
+var _step_ms := 0.0
+
+
+class Stepper:
+	var rules: RoadsideRules
+	var took_us := 0
+
+	func run(dt: float, move: Vector2) -> void:
+		var start := Time.get_ticks_usec()
+		rules.step(dt, move)
+		took_us = Time.get_ticks_usec() - start
 
 
 func _ready() -> void:
@@ -83,6 +102,8 @@ func _ready() -> void:
 	_props = (load("res://models/buildings/props.glb") as PackedScene).instantiate()
 
 	rules = RoadsideRules.new(state)
+	_stepper.rules = rules
+	RenderingServer.frame_post_draw.connect(_finish_step)
 	hero = PersonView.new("tycoon", look)
 	add_child(hero)
 	cash_view = CashView.new(rules.cash)
@@ -100,7 +121,7 @@ func _ready() -> void:
 	hud.on_autopilot = func(on: bool) -> void:
 		_autopilot = Autopilot.new(rules) if on else null
 		joystick.reset()
-	hud.on_memory_test = _start_memory_test
+	hud.on_phone_test = _start_phone_test
 	add_child(sounds)
 
 	rig = CameraRig.new(camera)
@@ -118,10 +139,10 @@ func _ready() -> void:
 	# For render checks: `godot -- --autopilot` plays itself from the start.
 	if OS.get_cmdline_user_args().has("--autopilot"):
 		_autopilot = Autopilot.new(rules)
-	# And `-- --memory-test` runs the memory test from the start.
-	if OS.get_cmdline_user_args().has("--memory-test"):
+	# And `-- --phone-test` runs the phone test from the start.
+	if OS.get_cmdline_user_args().has("--phone-test"):
 		hud.set_autopilot(true)
-		_start_memory_test()
+		_start_phone_test()
 	# And `-- --shots=dir:5,30,90` saves the screen at those seconds of play, then quits after the last.
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
@@ -132,6 +153,7 @@ func _ready() -> void:
 
 
 func _notification(what: int) -> void:
+	_finish_step()
 	# Back from the background: nobody's finger is down any more.
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
 		joystick.reset()
@@ -279,6 +301,7 @@ func _session_start() -> void:
 
 
 func _exit_tree() -> void:
+	_finish_step()
 	_session_mark("closed")
 	probe.finish()
 
@@ -326,7 +349,12 @@ func _refit() -> void:
 	rig.refit(screen)
 
 
+func _input(_event: InputEvent) -> void:
+	_finish_step()
+
+
 func _process(delta: float) -> void:
+	_finish_step()
 	if _warm_left > 0:
 		_warm_frame()
 		return
@@ -334,18 +362,15 @@ func _process(delta: float) -> void:
 	# A long stall (the app was in the background) doesn't fast-forward the lot.
 	var dt := minf(delta, 0.1)
 	_lap_start()
-	# (Not while the memory test sets the picture.)
+	# (Not while the phone test sets the picture.)
 	if _test == null:
 		look.tick(delta)
 	probe.poll()
-	var move := _autopilot.move(dt) if _autopilot != null else joystick.read()
-	rules.step(dt, move)
-	_lap("rules")
 	_show_built()
 	_lap("built")
 	_take_fx()
 	_lap("fx")
-	_run_memory_test(delta)
+	_run_phone_test(delta)
 	var h := rules.hero
 	hero.show_at(h.position, h.heading, h.ground_speed, h.scrubbing, Vector2(h.lean_forward, h.lean_side))
 	_show_helpers()
@@ -373,12 +398,26 @@ func _process(delta: float) -> void:
 		get_viewport().get_texture().get_image().save_png("%s/t%03d.png" % [_shot_dir, roundi(t)])
 		if _shots.is_empty():
 			get_tree().quit()
+			return
+	# The rules' next step (see `_stepper`), with the stick as it is now.
+	var move := _autopilot.move(dt) if _autopilot != null else joystick.read()
+	_step_task = WorkerThreadPool.add_task(_stepper.run.bind(dt, move), true, "rules step")
 
 
-## The memory test (see MemoryTest): started from the settings panel, it plays itself, switching one thing off at a
-## time, and notes in the log how much memory each part took.
-func _start_memory_test() -> void:
-	_test = MemoryTest.new(probe)
+## Waits for the rules' step on the other core, if one is running.
+func _finish_step() -> void:
+	if _step_task < 0:
+		return
+	WorkerThreadPool.wait_for_task_completion(_step_task)
+	_step_task = -1
+	_step_ms = _stepper.took_us / 1000.0
+	_rules_ms += _step_ms
+
+
+## The phone test (see PhoneTest): started from the settings panel, it plays itself, changing one thing at a time,
+## and notes in the log how fast each part ran and how much memory it took.
+func _start_phone_test() -> void:
+	_test = PhoneTest.new(probe)
 	_test_part = -1
 	_test_shown = 0.0
 	_told_readings = false
@@ -393,7 +432,7 @@ func _start_memory_test() -> void:
 		_test_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		layer.add_child(_test_label)
 	_test_label.visible = true
-	_note("memory test started")
+	_note("phone test started: %s, %s" % [look.label("smoothing"), look.label("resolution")])
 
 
 ## The part the switches were last set for.
@@ -401,7 +440,7 @@ var _test_part := -1
 var _told_readings := false
 
 
-func _run_memory_test(delta: float) -> void:
+func _run_phone_test(delta: float) -> void:
 	if _test == null:
 		if _test_label != null and _test_label.visible:
 			_test_shown -= delta
@@ -411,47 +450,39 @@ func _run_memory_test(delta: float) -> void:
 	if not _told_readings and not _test.first().is_empty():
 		_told_readings = true
 		var raw: String = _test.first().raw
-		_note("memory test: the system says %s" % (raw if raw != "" else "nothing"))
+		_note("phone test: the system says %s" % (raw if raw != "" else "nothing"))
 	if line != "":
 		_note(line)
 	if _test.part != _test_part:
 		_test_part = _test.part
-		_apply_memory_test()
+		_apply_phone_test()
 	_test_label.text = _test.status()
 	if _test.finished():
-		_note("memory test done")
+		_note("phone test done")
 		_test_shown = 20.0
 		_test = null
 
 
-## Whether the memory test has `what` switched off right now.
+## Whether the phone test has `what` switched off right now.
 func _off(what: String) -> bool:
 	return _test != null and _test.off(what)
 
 
-func _apply_memory_test() -> void:
-	hero.hold(_off("people"))
-	for view: PersonView in _helpers.values():
+func _apply_phone_test() -> void:
+	for view: PersonView in [hero] + _helpers.values():
 		view.hold(_off("people"))
-	CarView.frozen = _off("paint")
+		view.visible = not _off("people")
 	particles.visible = not _off("particles")
 	ui.visible = not _off("overlay")
-	sounds.mute(_off("sounds"))
 	view3d.disable_3d = _off("world")
-	look.apply("shadows")
-	look.apply("smoothing")
-	look.apply("resolution")
-	if _off("shadows"):
-		sun.shadow_enabled = false
-	if _off("smoothing"):
-		view3d.msaa_3d = Viewport.MSAA_DISABLED
-	if _off("scaling"):
-		view3d.size = DisplayServer.window_get_size()
+	look.apply("shadows", "hard" if _off("soft shadows") else "off" if _off("shadows") else null)
+	look.apply("smoothing", "2x" if _off("4x smoothing") else "off" if _off("smoothing") else null)
+	look.apply("resolution", 0.0 if _off("resolution") else null)
 
 
-## Every 5 s, a line in the log: frames a second and the slowest frame; where the time goes (the scripts, drawing on
-## the processor, drawing on the graphics chip, each a frame on average); what's out (draw calls, cars, labels,
-## particles); the graphics memory in use; the picture settings.
+## Every 5 s, a line in the log: frames a second and the slowest frame; where the time goes (the scripts, the rules on
+## their own core beside them, drawing on the processor, drawing on the graphics chip, each a frame on average); what's
+## out (draw calls, cars, labels, particles); the graphics memory in use; the picture settings.
 const BEAT := 5.0
 
 
@@ -459,11 +490,15 @@ func _stats(delta: float) -> void:
 	_frames += 1
 	_slowest = maxf(_slowest, delta)
 	_stats_in -= delta
-	_scripts_ms += (Time.get_ticks_usec() - _frame_start) / 1000.0
+	var scripts := (Time.get_ticks_usec() - _frame_start) / 1000.0
+	var drawing := RenderingServer.get_frame_setup_time_cpu()
 	for rid in [get_viewport().get_viewport_rid(), view3d.get_viewport_rid()]:
-		_cpu_ms += RenderingServer.viewport_get_measured_render_time_cpu(rid)
+		drawing += RenderingServer.viewport_get_measured_render_time_cpu(rid)
 		_gpu_ms += RenderingServer.viewport_get_measured_render_time_gpu(rid)
-	_cpu_ms += RenderingServer.get_frame_setup_time_cpu()
+	_scripts_ms += scripts
+	_cpu_ms += drawing
+	if _test != null:
+		_test.measure(delta, scripts, _step_ms, drawing, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 	if rules.slice_done and not _was_done:
 		_was_done = true
 		_note("trial built")
@@ -473,17 +508,27 @@ func _stats(delta: float) -> void:
 	var memory := probe.latest
 	probe.ask()
 	_guard_memory(memory)
-	_note("%.0f fps (slowest %.0f ms): scripts %.1f ms, drawing %.1f ms + chip %.1f ms; %d draws, %d cars, %d labels, %d sparks; memory: app %s MB, graphics %s MB (Godot's count %.0f MB), phone free %s MB; %s, %s" % [
-		_frames / (BEAT - _stats_in), _slowest * 1000.0, _scripts_ms / n, _cpu_ms / n, _gpu_ms / n,
-		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), rules.pool.active.size(), labels.count(), particles.live(),
+	_note("%.0f fps (slowest %.0f ms): scripts %.1f ms (+ rules %.1f ms beside), drawing %.1f ms + chip %.1f ms; %d draws (%s), %d cars, %d labels, %d sparks; memory: app %s MB, graphics %s MB (Godot's count %.0f MB), phone free %s MB; %s, %s" % [
+		_frames / (BEAT - _stats_in), _slowest * 1000.0, _scripts_ms / n, _rules_ms / n, _cpu_ms / n, _gpu_ms / n,
+		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), _draws(), rules.pool.active.size(), labels.count(), particles.live(),
 		MemoryProbe.mb(memory, "app"), MemoryProbe.mb(memory, "graphics"), Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, MemoryProbe.mb(memory, "free"),
 		look.label("smoothing").trim_prefix("Smoothing: "), look.label("resolution").trim_prefix("Resolution: ")])
 	_stats_in = BEAT
 	_frames = 0
 	_slowest = 0.0
 	_scripts_ms = 0.0
+	_rules_ms = 0.0
 	_cpu_ms = 0.0
 	_gpu_ms = 0.0
+
+
+## Last frame's draw calls by kind: the 3D picture's, the interface's.
+func _draws() -> String:
+	var info := RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME
+	var canvas := RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS
+	return "3D %d, interface %d" % [
+		RenderingServer.viewport_get_render_info(view3d.get_viewport_rid(), RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, info),
+		RenderingServer.viewport_get_render_info(get_viewport().get_viewport_rid(), canvas, info) + RenderingServer.viewport_get_render_info(view3d.get_viewport_rid(), canvas, info)]
 
 
 ## The leak guard: if the game's memory keeps growing fast in play (as it did with smoothing on an Adreno phone's
@@ -584,6 +629,7 @@ func _show_helpers() -> void:
 			view = PersonView.new(character, look)
 			add_child(view)
 			view.hold(_off("people"))
+			view.visible = not _off("people")
 			_helpers[helper] = view
 		var scrubbing := helper.working and helper.ground_speed < PersonView.STANDING
 		view.show_at(helper.position, helper.heading, helper.ground_speed, scrubbing)
