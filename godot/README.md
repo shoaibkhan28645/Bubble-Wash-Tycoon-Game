@@ -34,6 +34,11 @@ here with `xvfb-run`). To watch the game play itself and save the screen at set 
 xvfb-run -a godot --path . --rendering-driver opengl3 --resolution 405x720 --fixed-fps 30 -- --autopilot --shots=/tmp/shots:5,30,90
 ```
 
+`-- --profile` adds each slow frame's parts to the log, and `-- --memory-test` runs the memory test from the start (on a
+phone: Settings, Memory test). It plays itself for 2¼ minutes, switching one thing off every 15 s (the people's
+animation, car paint changes, particles, the on-screen words, sound, the cars, all of 3D), and logs how much memory each
+part took; the part where it stops growing points at a leak.
+
 ## Tests
 
 `npm run godot:test` checks the GDScript rules against the web game's (golden cases written by

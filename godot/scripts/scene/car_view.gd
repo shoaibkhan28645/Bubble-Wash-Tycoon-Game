@@ -15,6 +15,8 @@ static var _shader: Shader = load("res://shaders/car.gdshader")
 static var exhaust: Callable
 ## Each car model by name: {"node": Node3D (a template), "radius": wheel radius}.
 static var _models := {}
+## The memory test's switch: no car's paint, mud, lights changed while it's on.
+static var frozen := false
 
 ## One material per mesh (body and each wheel), each knowing where its mesh sits in the car; and what each setting
 ## was last set to (only changes are sent to the graphics chip).
@@ -48,7 +50,7 @@ func _init() -> void:
 
 
 func _set_all(param: StringName, value: Variant) -> void:
-	if _params.has(param) and _params[param] == value:
+	if frozen or _params.has(param) and _params[param] == value:
 		return
 	_params[param] = value
 	for m in _materials:

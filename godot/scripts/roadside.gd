@@ -54,6 +54,10 @@ var _was_done := false
 var _shot_dir := ""
 var _shots: Array[float] = []
 var _played := 0.0
+var _test: MemoryTest = null
+var _test_label: Label
+## Seconds the memory test's last line stays up once it's done.
+var _test_shown := 0.0
 
 
 func _ready() -> void:
@@ -88,6 +92,7 @@ func _ready() -> void:
 	hud.on_autopilot = func(on: bool) -> void:
 		_autopilot = Autopilot.new(rules) if on else null
 		joystick.reset()
+	hud.on_memory_test = _start_memory_test
 	add_child(sounds)
 
 	rig = CameraRig.new(camera)
@@ -103,6 +108,10 @@ func _ready() -> void:
 	# For render checks: `godot -- --autopilot` plays itself from the start.
 	if OS.get_cmdline_user_args().has("--autopilot"):
 		_autopilot = Autopilot.new(rules)
+	# And `-- --memory-test` runs the memory test from the start.
+	if OS.get_cmdline_user_args().has("--memory-test"):
+		hud.set_autopilot(true)
+		_start_memory_test()
 	# And `-- --shots=dir:5,30,90` saves the screen at those seconds of play, then quits after the last.
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
@@ -292,6 +301,7 @@ func _process(delta: float) -> void:
 	_lap("built")
 	_take_fx()
 	_lap("fx")
+	_run_memory_test(delta)
 	var h := rules.hero
 	hero.show_at(h.position, h.heading, h.ground_speed, h.scrubbing, Vector2(h.lean_forward, h.lean_side))
 	_show_helpers()
@@ -300,7 +310,8 @@ func _process(delta: float) -> void:
 	_lap("cars")
 	pads_view.update(dt)
 	cash_view.refresh()
-	particles.step(dt)
+	if particles.visible:
+		particles.step(dt)
 	_grow(dt)
 	_lap("props")
 	marks.update(dt)
@@ -318,6 +329,60 @@ func _process(delta: float) -> void:
 		get_viewport().get_texture().get_image().save_png("%s/t%03d.png" % [_shot_dir, roundi(t)])
 		if _shots.is_empty():
 			get_tree().quit()
+
+
+## The memory test (see MemoryTest): started from the settings panel, it plays itself, switching one thing off at a
+## time, and notes in the log how much memory each part took.
+func _start_memory_test() -> void:
+	_test = MemoryTest.new()
+	_test_shown = 0.0
+	if _test_label == null:
+		var layer := CanvasLayer.new()
+		layer.layer = 5
+		add_child(layer)
+		_test_label = UiTheme.label("", 15, UiTheme.WHITE, false, 2.0)
+		_test_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		_test_label.offset_top = -60.0 * UiTheme.PX
+		_test_label.offset_bottom = -30.0 * UiTheme.PX
+		_test_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		layer.add_child(_test_label)
+	_test_label.visible = true
+	var m := MemoryTest.memory(true)
+	_note("memory test started: app %.0f MB (address space %.0f MB), graphics %.0f MB, mapped %.0f MB, phone free %.0f MB" % [m.app, m.virtual, m.graphics, m.mapped, m.free])
+	_apply_memory_test()
+
+
+func _run_memory_test(delta: float) -> void:
+	if _test == null:
+		if _test_label != null and _test_label.visible:
+			_test_shown -= delta
+			_test_label.visible = _test_shown > 0.0
+		return
+	var line := _test.tick(delta)
+	if line != "":
+		_note(line)
+		_apply_memory_test()
+	_test_label.text = _test.status()
+	if _test.done():
+		_note("memory test done")
+		_test_shown = 20.0
+		_test = null
+
+
+## Whether the memory test has `what` switched off right now.
+func _off(what: String) -> bool:
+	return _test != null and _test.off(what)
+
+
+func _apply_memory_test() -> void:
+	hero.hold(_off("people"))
+	for view: PersonView in _helpers.values():
+		view.hold(_off("people"))
+	CarView.frozen = _off("paint")
+	particles.visible = not _off("particles")
+	ui.visible = not _off("overlay")
+	sounds.mute(_off("sounds"))
+	get_viewport().disable_3d = _off("world")
 
 
 ## Every 5 s, a line in the log: frames a second and the slowest frame; where the time goes (the scripts, drawing on
@@ -340,10 +405,11 @@ func _stats(delta: float) -> void:
 	if _stats_in > 0.0:
 		return
 	var n := maxi(1, _frames)
-	_note("%.0f fps (slowest %.0f ms): scripts %.1f ms, drawing %.1f ms + chip %.1f ms; %d draws, %d cars, %d labels, %d sparks, %.0f MB; %s, %s" % [
+	var memory := MemoryTest.memory()
+	_note("%.0f fps (slowest %.0f ms): scripts %.1f ms, drawing %.1f ms + chip %.1f ms; %d draws, %d cars, %d labels, %d sparks; memory: app %.0f MB, graphics %.0f MB (Godot's count %.0f MB), phone free %.0f MB; %s, %s" % [
 		_frames / (BEAT - _stats_in), _slowest * 1000.0, _scripts_ms / n, _cpu_ms / n, _gpu_ms / n,
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), rules.pool.active.size(), labels.count(), particles.live(),
-		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
+		memory.app, memory.graphics, Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, memory.free,
 		look.label("smoothing").trim_prefix("Smoothing: "), look.label("resolution").trim_prefix("Resolution: ")])
 	_stats_in = BEAT
 	_frames = 0
@@ -409,11 +475,13 @@ func _take_fx() -> void:
 	for s in fx.sounds:
 		sounds.play(s)
 	for b in fx.bursts:
-		particles.burst(b.kind, b.at, b.count, b.speed, b.spread)
+		if particles.visible:
+			particles.burst(b.kind, b.at, b.count, b.speed, b.spread)
 	for f in fx.floaters:
 		marks.floater(f.text, f.at, f.style)
 	for f in fx.flights:
-		particles.fly("bill", f.from, f.to, f.seconds)
+		if particles.visible:
+			particles.fly("bill", f.from, f.to, f.seconds)
 	fx.clear()
 
 
@@ -424,6 +492,7 @@ func _show_helpers() -> void:
 			var character: String = Data.characters.staff.get(helper.role, "male-f-staff")
 			view = PersonView.new(character, look)
 			add_child(view)
+			view.hold(_off("people"))
 			_helpers[helper] = view
 		var scrubbing := helper.working and helper.ground_speed < PersonView.STANDING
 		view.show_at(helper.position, helper.heading, helper.ground_speed, scrubbing)
@@ -446,6 +515,8 @@ func _show_cars(dt: float) -> void:
 				_note("first %s" % car.def.model)
 			view.set_type(car.def, car.paint)
 		view.show_car(car, dt)
+		if _off("cars"):
+			view.visible = false
 		seen[car] = true
 	# Cars back in the pool aren't drawn.
 	for car in _cars:

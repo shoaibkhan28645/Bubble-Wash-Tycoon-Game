@@ -22,6 +22,7 @@ var _player: AnimationPlayer
 var _gait := ""
 var _pose := ""
 var _lean := Vector2.ZERO
+var _held := false
 
 
 ## `character`: a key of characters.json ("tycoon", "male-f-staff"...): models/people/character-<key>.glb.
@@ -58,8 +59,19 @@ func show_at(at: Vector2, heading: float, ground_speed: float, scrubbing := fals
 		_play("interact-right" if scrubbing else "idle", 1.0)
 
 
+## Freezes the person mid-pose (for the memory test), or lets them move again.
+func hold(on: bool) -> void:
+	if _player == null or on == _held:
+		return
+	_held = on
+	if on:
+		_player.pause()
+	else:
+		_player.play()
+
+
 func _play(pose: String, rate: float) -> void:
-	if _player == null:
+	if _player == null or _held:
 		return
 	if pose != _pose and _player.has_animation(pose):
 		_pose = pose

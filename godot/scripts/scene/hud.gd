@@ -32,6 +32,9 @@ var crashed_before := false:
 				_panel.position = (size - _panel.size) / 2
 var _crash_note: Label
 var on_autopilot: Callable = func(_on: bool) -> void: pass
+## The memory test was asked for (it plays itself while it runs).
+var on_memory_test: Callable = func() -> void: pass
+var _auto: Button
 
 
 func _init(state: GameState, look: Look) -> void:
@@ -157,12 +160,15 @@ func _build_settings() -> void:
 			b.text = _look.label(setting))
 		_setting_buttons[setting] = b
 		column.add_child(b)
-	var auto := _button("Play itself: off")
-	auto.pressed.connect(func() -> void:
-		autopilot = not autopilot
-		auto.text = "Play itself: %s" % ("on" if autopilot else "off")
-		on_autopilot.call(autopilot))
-	column.add_child(auto)
+	_auto = _button("Play itself: off")
+	_auto.pressed.connect(func() -> void: set_autopilot(not autopilot))
+	column.add_child(_auto)
+	var test := _button("Memory test (2½ min)")
+	test.pressed.connect(func() -> void:
+		_panel.visible = false
+		set_autopilot(true)
+		on_memory_test.call())
+	column.add_child(test)
 	_crash_note = UiTheme.label("The game closed by itself last time.\nCopy its log and send it over.", 13, UiTheme.PINK_DEEP, false)
 	_crash_note.visible = false
 	column.add_child(_crash_note)
@@ -180,6 +186,14 @@ func _build_settings() -> void:
 	_gear.pressed.connect(func() -> void:
 		_panel.visible = not _panel.visible
 		_panel.position = (size - _panel.size) / 2)
+
+
+func set_autopilot(on: bool) -> void:
+	if on == autopilot:
+		return
+	autopilot = on
+	_auto.text = "Play itself: %s" % ("on" if on else "off")
+	on_autopilot.call(on)
 
 
 func _button(text: String) -> Button:
