@@ -54,6 +54,11 @@ var _was_done := false
 var _shot_dir := ""
 var _shots: Array[float] = []
 var _played := 0.0
+## The 3D picture is drawn in here, smaller than the screen and smoothed, then stretched over the whole screen under
+## the interface (which is drawn full size). Godot's own way of drawing 3D smaller (its resolution scale) leaked about
+## 300 KB a frame together with smoothing on an Adreno 618 phone, until Android closed the game (found with the memory
+## test); drawn this way, smoothing takes the path that didn't leak there (full size, smoothed).
+var view3d := SubViewport.new()
 var _test: MemoryTest = null
 ## The game's memory as the system counts it, read every few seconds for the log.
 var probe := MemoryProbe.new()
@@ -63,7 +68,8 @@ var _test_shown := 0.0
 
 
 func _ready() -> void:
-	look = Look.new(get_viewport(), sun)
+	_make_view()
+	look = Look.new(view3d, sun)
 	var lot := (load(LOT) as PackedScene).instantiate()
 	# Buildings are placed by the game as they're built.
 	var baked := lot.find_child("building_bay1", true, false)
@@ -104,7 +110,9 @@ func _ready() -> void:
 	rig.set_area(rules.camera_area)
 	rig.snap(rules.hero.position)
 	_session_start()
+	probe.ask()
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	RenderingServer.viewport_set_measure_render_time(view3d.get_viewport_rid(), true)
 	look.adaptive.changed.connect(func() -> void: _note("picture: %s, %s" % [look.label("smoothing"), look.label("resolution")]))
 	_warm_up()
 	# For render checks: `godot -- --autopilot` plays itself from the start.
@@ -224,7 +232,7 @@ func _warm_frame() -> void:
 	_warm_left -= 1
 	particles.step(0.0)
 	marks.update(0.0)
-	labels.place(camera)
+	labels.place(camera, _view_scale())
 	if OVERVIEW_FRAMES.has(_warm_left):
 		_overview(OVERVIEW_FRAMES.find(_warm_left))
 	elif _warm_left == OVERVIEW_FRAMES.min() - 1:
@@ -282,7 +290,37 @@ func _session_mark(state_text: String) -> void:
 		f.close()
 
 
+## The 3D picture's viewport (see `view3d`): it shares the lot's world, takes the camera, and is shown stretched over the
+## screen, under the interface; the screen's own viewport draws no 3D.
+func _make_view() -> void:
+	view3d.world_3d = get_viewport().find_world_3d()
+	view3d.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	view3d.handle_input_locally = false
+	add_child(view3d)
+	camera.reparent(view3d)
+	camera.current = true
+	get_viewport().disable_3d = true
+	var layer := CanvasLayer.new()
+	layer.layer = -1
+	add_child(layer)
+	var picture := TextureRect.new()
+	picture.texture = view3d.get_texture()
+	picture.set_anchors_preset(Control.PRESET_FULL_RECT)
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.stretch_mode = TextureRect.STRETCH_SCALE
+	picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(picture)
+
+
+## Screen units per pixel of the 3D picture.
+func _view_scale() -> Vector2:
+	return get_viewport().get_visible_rect().size / Vector2(maxi(1, view3d.size.x), maxi(1, view3d.size.y))
+
+
 func _refit() -> void:
+	if look != null:
+		look.apply("resolution")
 	var screen := get_viewport().get_visible_rect().size
 	rig.set_insets(0.0, TOP_INSET * UiTheme.PX, screen)
 	rig.refit(screen)
@@ -323,7 +361,7 @@ func _process(delta: float) -> void:
 	marks.update(dt)
 	rig.set_area(rules.camera_area)
 	rig.update(dt, h.position)
-	labels.place(camera)
+	labels.place(camera, _view_scale())
 	hud.update(delta, rules.slice_done)
 	_lap("labels")
 	sounds.wash(dt, h.scrubbing)
@@ -399,17 +437,16 @@ func _apply_memory_test() -> void:
 	particles.visible = not _off("particles")
 	ui.visible = not _off("overlay")
 	sounds.mute(_off("sounds"))
-	var viewport := get_viewport()
-	viewport.disable_3d = _off("world")
+	view3d.disable_3d = _off("world")
 	look.apply("shadows")
 	look.apply("smoothing")
 	look.apply("resolution")
 	if _off("shadows"):
 		sun.shadow_enabled = false
 	if _off("smoothing"):
-		viewport.msaa_3d = Viewport.MSAA_DISABLED
+		view3d.msaa_3d = Viewport.MSAA_DISABLED
 	if _off("scaling"):
-		viewport.scaling_3d_scale = 1.0
+		view3d.size = DisplayServer.window_get_size()
 
 
 ## Every 5 s, a line in the log: frames a second and the slowest frame; where the time goes (the scripts, drawing on
@@ -423,9 +460,10 @@ func _stats(delta: float) -> void:
 	_slowest = maxf(_slowest, delta)
 	_stats_in -= delta
 	_scripts_ms += (Time.get_ticks_usec() - _frame_start) / 1000.0
-	var rid := get_viewport().get_viewport_rid()
-	_cpu_ms += RenderingServer.viewport_get_measured_render_time_cpu(rid) + RenderingServer.get_frame_setup_time_cpu()
-	_gpu_ms += RenderingServer.viewport_get_measured_render_time_gpu(rid)
+	for rid in [get_viewport().get_viewport_rid(), view3d.get_viewport_rid()]:
+		_cpu_ms += RenderingServer.viewport_get_measured_render_time_cpu(rid)
+		_gpu_ms += RenderingServer.viewport_get_measured_render_time_gpu(rid)
+	_cpu_ms += RenderingServer.get_frame_setup_time_cpu()
 	if rules.slice_done and not _was_done:
 		_was_done = true
 		_note("trial built")
@@ -434,6 +472,7 @@ func _stats(delta: float) -> void:
 	var n := maxi(1, _frames)
 	var memory := probe.latest
 	probe.ask()
+	_guard_memory(memory)
 	_note("%.0f fps (slowest %.0f ms): scripts %.1f ms, drawing %.1f ms + chip %.1f ms; %d draws, %d cars, %d labels, %d sparks; memory: app %s MB, graphics %s MB (Godot's count %.0f MB), phone free %s MB; %s, %s" % [
 		_frames / (BEAT - _stats_in), _slowest * 1000.0, _scripts_ms / n, _cpu_ms / n, _gpu_ms / n,
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), rules.pool.active.size(), labels.count(), particles.live(),
@@ -445,6 +484,30 @@ func _stats(delta: float) -> void:
 	_scripts_ms = 0.0
 	_cpu_ms = 0.0
 	_gpu_ms = 0.0
+
+
+## The leak guard: if the game's memory keeps growing fast in play (as it did with smoothing on an Adreno phone's
+## driver), the smoothing goes off, before Android closes the game.
+const LEAK_MB := 150.0
+const LEAK_BEATS := 3
+var _memory_seen: Array[float] = []
+
+
+func _guard_memory(reading: Dictionary) -> void:
+	var app: float = reading.get("app", -1.0)
+	if app < 0.0 or _test != null:
+		_memory_seen.clear()
+		return
+	_memory_seen.append(app)
+	if _memory_seen.size() <= LEAK_BEATS:
+		return
+	_memory_seen.pop_front()
+	if _memory_seen.back() - _memory_seen.front() < LEAK_MB or look.smoothing_leaks:
+		return
+	look.smoothing_leaks = true
+	look.apply("smoothing")
+	_note("memory grew %.0f MB in %.0f s: smoothing off" % [_memory_seen.back() - _memory_seen.front(), LEAK_BEATS * BEAT])
+	_memory_seen.clear()
 
 
 ## `-- --profile`: logs each frame whose script work took over 8 ms (by part), and every 10 s what's in memory.

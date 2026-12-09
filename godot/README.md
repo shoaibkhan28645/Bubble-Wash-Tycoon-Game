@@ -34,7 +34,8 @@ here with `xvfb-run`). To watch the game play itself and save the screen at set 
 xvfb-run -a godot --path . --rendering-driver opengl3 --resolution 405x720 --fixed-fps 30 -- --autopilot --shots=/tmp/shots:5,30,90
 ```
 
-`-- --profile` adds each slow frame's parts to the log, and `-- --memory-test` runs the memory test from the start (on a
+`-- --density=2.75` draws the 3D picture at the share a 440 dpi phone gets (55%), `-- --profile` adds each slow
+frame's parts to the log, and `-- --memory-test` runs the memory test from the start (on a
 phone: Settings, Memory test). It plays itself for 2 minutes, switching one thing off every 10 s (the people's
 animation, car paint changes, particles, the on-screen words, sound, the cars, shadows, smoothing, the lower resolution,
 all of 3D), and logs how much memory each part took, as the system counts it (`MemoryProbe`: Godot can't open /proc on

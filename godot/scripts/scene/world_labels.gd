@@ -53,15 +53,16 @@ func remove(pin: Pin) -> void:
 	pin.control.queue_free()
 
 
-## Moves every label to where its spot is on screen (hidden behind the camera).
-func place(camera: Camera3D) -> void:
+## Moves every label to where its spot is on screen (hidden behind the camera). `scale`: screen units per pixel of
+## the camera's picture (it's drawn smaller than the screen).
+func place(camera: Camera3D, scale := Vector2.ONE) -> void:
 	for pin in _pins:
 		var c := pin.control
 		if not pin.shown or camera.is_position_behind(pin.at):
 			c.visible = false
 			continue
 		c.visible = true
-		var p := camera.unproject_position(pin.at) + pin.offset
+		var p := camera.unproject_position(pin.at) * scale + pin.offset
 		var size := c.get_combined_minimum_size()
 		c.size = size
 		match pin.anchor:

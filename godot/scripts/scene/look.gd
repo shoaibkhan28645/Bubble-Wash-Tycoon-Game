@@ -26,13 +26,16 @@ const MSAA := {"4x": Viewport.MSAA_4X, "2x": Viewport.MSAA_2X, "off": Viewport.M
 
 ## Which option of each setting is on.
 var pick := {"smoothing": 0, "resolution": 0, "shadows": 0, "textures": 0}
+## The smoothing is off whatever's picked: with it on, the game's memory kept growing on this phone (the scene's leak
+## guard), as it did on an Adreno 618 with Godot's own resolution scale.
+var smoothing_leaks := false
 var adaptive := AdaptiveResolution.new()
 var _viewport: Viewport
 var _sun: DirectionalLight3D
 ## Every material with a texture, for the texture filtering switch.
 var _textured: Array[BaseMaterial3D] = []
 ## Screen pixels per point (Android's density: 2.75 on a 440 dpi phone).
-var _density := maxf(1.0, DisplayServer.screen_get_dpi() / 160.0)
+var _density := _screen_density()
 
 
 func _init(viewport: Viewport, sun: DirectionalLight3D) -> void:
@@ -91,6 +94,8 @@ func label(setting: String) -> String:
 	var option = OPTIONS[setting][pick[setting]]
 	match setting:
 		"smoothing":
+			if smoothing_leaks:
+				return "Smoothing: off (memory)"
 			return "Smoothing: %s" % ("auto %s" % _auto_smoothing() if option == "auto" else option)
 		"resolution":
 			var share := _share()
@@ -114,10 +119,15 @@ func apply(setting: String) -> void:
 	var option = OPTIONS[setting][pick[setting]]
 	match setting:
 		"smoothing":
-			_viewport.msaa_3d = MSAA[_auto_smoothing() if option == "auto" else option]
+			_viewport.msaa_3d = Viewport.MSAA_DISABLED if smoothing_leaks else MSAA[_auto_smoothing() if option == "auto" else option]
 		"resolution":
-			_viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-			_viewport.scaling_3d_scale = _share()
+			if _viewport is SubViewport:
+				# The 3D picture is drawn at this size, then stretched over the screen (see the scene's `view`).
+				_viewport.scaling_3d_scale = 1.0
+				(_viewport as SubViewport).size = Vector2i((Vector2(DisplayServer.window_get_size()) * _share()).round())
+			else:
+				_viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+				_viewport.scaling_3d_scale = _share()
 		"shadows":
 			_sun.shadow_enabled = option != "off"
 			var soft: bool = option == "soft"
@@ -148,6 +158,14 @@ func _share() -> float:
 
 func _texture_filter() -> BaseMaterial3D.TextureFilter:
 	return BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC if OPTIONS.textures[pick.textures] == "smooth" else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
+
+## Screen pixels per point; `-- --density=2.75` acts as a phone's (to check its picture on a desktop).
+static func _screen_density() -> float:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--density="):
+			return maxf(1.0, arg.trim_prefix("--density=").to_float())
+	return maxf(1.0, DisplayServer.screen_get_dpi() / 160.0)
 
 
 static func _vec(a: Array) -> Vector3:
