@@ -65,25 +65,62 @@ var probe := MemoryProbe.new()
 var _test_label: Label
 ## Seconds the phone test's last line stays up once it's done.
 var _test_shown := 0.0
-## The rules' next step runs on another core while this frame is drawn (a phone's main core has the scripts, the
-## drawing's own work and the interface to get through in a frame): started once the frame's scripts are done, and
-## waited for once it's drawn, before any touch is handled or anything is shown. The picture is a step behind the
-## stick (a sixtieth of a second).
+## The rules' next step runs on a thread of its own while the main one finishes the frame (draws it, shows it, waits
+## for the screen): a phone's main core has the scripts, the drawing's own work and the interface to get through in a
+## frame. It starts once the frame's scripts are done, and is waited for before anything reads the rules again (the
+## next frame's scripts, a touch, the screen changing size). The picture is a step behind the stick (a sixtieth of a
+## second).
 var _stepper := Stepper.new()
-var _step_task := -1
 var _rules_ms := 0.0
 ## The last step's milliseconds.
 var _step_ms := 0.0
 
 
+## The rules' thread: the same one every frame, so the phone learns it's busy and gives it a fast core.
 class Stepper:
 	var rules: RoadsideRules
 	var took_us := 0
+	var _thread := Thread.new()
+	var _go := Semaphore.new()
+	var _done := Semaphore.new()
+	var _busy := false
+	var _quit := false
+	var _dt := 0.0
+	var _move := Vector2.ZERO
 
-	func run(dt: float, move: Vector2) -> void:
-		var start := Time.get_ticks_usec()
-		rules.step(dt, move)
-		took_us = Time.get_ticks_usec() - start
+	## Starts a step on the rules' thread.
+	func start(dt: float, move: Vector2) -> void:
+		if not _thread.is_started():
+			_thread.start(_loop, Thread.PRIORITY_HIGH)
+		_dt = dt
+		_move = move
+		_busy = true
+		_go.post()
+
+	## Waits for the step started last, if it's still going. True if there was one.
+	func finish() -> bool:
+		if not _busy:
+			return false
+		_done.wait()
+		_busy = false
+		return true
+
+	func stop() -> void:
+		finish()
+		if _thread.is_started():
+			_quit = true
+			_go.post()
+			_thread.wait_to_finish()
+
+	func _loop() -> void:
+		while true:
+			_go.wait()
+			if _quit:
+				return
+			var start := Time.get_ticks_usec()
+			rules.step(_dt, _move)
+			took_us = Time.get_ticks_usec() - start
+			_done.post()
 
 
 func _ready() -> void:
@@ -103,7 +140,6 @@ func _ready() -> void:
 
 	rules = RoadsideRules.new(state)
 	_stepper.rules = rules
-	RenderingServer.frame_post_draw.connect(_finish_step)
 	hero = PersonView.new("tycoon", look)
 	add_child(hero)
 	cash_view = CashView.new(rules.cash)
@@ -302,6 +338,7 @@ func _session_start() -> void:
 
 func _exit_tree() -> void:
 	_finish_step()
+	_stepper.stop()
 	_session_mark("closed")
 	probe.finish()
 
@@ -342,6 +379,7 @@ func _view_scale() -> Vector2:
 
 
 func _refit() -> void:
+	_finish_step()
 	if look != null:
 		look.apply("resolution")
 	var screen := get_viewport().get_visible_rect().size
@@ -401,15 +439,13 @@ func _process(delta: float) -> void:
 			return
 	# The rules' next step (see `_stepper`), with the stick as it is now.
 	var move := _autopilot.move(dt) if _autopilot != null else joystick.read()
-	_step_task = WorkerThreadPool.add_task(_stepper.run.bind(dt, move), true, "rules step")
+	_stepper.start(dt, move)
 
 
-## Waits for the rules' step on the other core, if one is running.
+## Waits for the rules' step on their thread, if one is running.
 func _finish_step() -> void:
-	if _step_task < 0:
+	if not _stepper.finish():
 		return
-	WorkerThreadPool.wait_for_task_completion(_step_task)
-	_step_task = -1
 	_step_ms = _stepper.took_us / 1000.0
 	_rules_ms += _step_ms
 
@@ -475,8 +511,9 @@ func _apply_phone_test() -> void:
 	particles.visible = not _off("particles")
 	ui.visible = not _off("overlay")
 	view3d.disable_3d = _off("world")
+	look.shadow_map = 2048 if _off("small shadow map") else 1024
 	look.apply("shadows", "hard" if _off("soft shadows") else "off" if _off("shadows") else null)
-	look.apply("smoothing", "2x" if _off("4x smoothing") else "off" if _off("smoothing") else null)
+	look.apply("smoothing", "off" if _off("smoothing") else null)
 	look.apply("resolution", 0.0 if _off("resolution") else null)
 
 

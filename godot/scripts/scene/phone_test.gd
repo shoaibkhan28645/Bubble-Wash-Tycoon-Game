@@ -1,8 +1,8 @@
 class_name PhoneTest
 extends RefCounted
 ## A test for finding what slows a phone down (and what fills its memory): while the game plays itself, each part
-## changes one thing for a while (hard shadows or none, less smoothing or none, a lower resolution, no cars, no people,
-## no words on screen, no sparks, no 3D at all) and notes how fast the game ran meanwhile, where the time went, and how
+## changes one thing for a while (hard shadows or none, a sharper shadow map, no smoothing, a lower resolution, no cars,
+## no people, no words on screen, no sparks, no 3D at all) and notes how fast the game ran meanwhile, where the time went, and how
 ## much memory was taken (read by a MemoryProbe at each part's start and end). Started from the settings panel; its
 ## findings go to the log.
 
@@ -14,7 +14,7 @@ const PARTS := [
 	["as it is", ""],
 	["hard shadows", "soft shadows"],
 	["no shadows", "shadows"],
-	["2x smoothing", "4x smoothing"],
+	["sharper shadows (2048 map)", "small shadow map"],
 	["no smoothing", "smoothing"],
 	["lower resolution (1 pixel a point)", "resolution"],
 	["no cars", "cars"],

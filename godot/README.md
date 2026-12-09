@@ -36,13 +36,14 @@ xvfb-run -a godot --path . --rendering-driver opengl3 --resolution 405x720 --fix
 
 `-- --density=2.75` draws the 3D picture at the share a 440 dpi phone gets (55%), `-- --profile` adds each slow
 frame's parts to the log, and `-- --phone-test` runs the phone test from the start (on a phone: Settings, Phone
-test). It plays itself for 2 minutes, changing one thing every 10 s (hard shadows, no shadows, 2x smoothing, no
+test). It plays itself for 2 minutes, changing one thing every 10 s (hard shadows, no shadows, a 2048 shadow map, no
 smoothing, one pixel a point, no cars, no people, no words on screen, no sparks, no 3D at all), and logs how fast each
 part ran (frames a second, the slowest frame, the scripts', rules' and drawing's milliseconds, the draw calls) and how
 much memory it took, as the system counts it (`MemoryProbe`: Godot can't open /proc on Android, so `cat` reads it).
 
-The rules step on another core (a `WorkerThreadPool` task) while the main one draws the frame: started once a frame's
-scripts are done, waited for once it's drawn (or before a touch is handled).
+The rules step on a thread of their own while the main one finishes the frame: started once a frame's scripts are
+done, waited for before anything reads them again (the next frame's scripts, a touch). Each car asks the road rules
+whether to wait, and how far it may drive, every other frame (half the cars each frame).
 
 ## Tests
 

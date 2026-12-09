@@ -97,6 +97,19 @@ var anim_turn := 0
 var anim_accel := 0.0
 ## For the road rules: whatever changes its way makes them work it out again.
 var route_version := 0
+## The road rules are asked whether it must wait, and how far it can go, every other frame (the cars take turns, half
+## of them each frame: asking is most of the rules' work, which a phone does in a few milliseconds a frame); in between
+## it goes by the last answers, the room less the way it has come since. As the web game playing at 30 frames a second.
+## Frames longer than ASK_ALWAYS (a slow phone) ask every time.
+const ASK_ALWAYS := 1.0 / 45.0
+var _frames := 0
+## The route it was last asked about (a new route is asked about at once), what held it, its room then and whether
+## that's still good, and how far it has come since.
+var _asked_route := -1
+var _hold := ""
+var _room := INF
+var _room_good := false
+var _came := 0.0
 
 ## The way ahead, its corners rounded off, and for each point how many of the way in's waypoints it's round by then.
 var _path: Array[Vector2] = []
@@ -173,6 +186,8 @@ func spawn(car_def: Dictionary, at: Vector2, approach: Array, goal: Vector2, pay
 	# Cars that only want fuel arrive clean: no mud means no wash wanted.
 	look_clean = 0.0 if wanted.has("wash") else 1.0
 	position = at
+	_asked_route = -1
+	_room_good = false
 	visible = true
 	var first: Vector2 = approach[0] if not approach.is_empty() else goal
 	heading = Geo.heading(first - at)
@@ -249,23 +264,34 @@ func _reach() -> void:
 ## it has, and when it must wait), and steering smoothly round.
 func update(dt: float, speed: float) -> void:
 	var next: Variant = next_point()
+	_frames += 1
+	var ask := next == null or rules == null or route_version != _asked_route or dt > ASK_ALWAYS or (_frames + serial) % 2 == 0
 	# Something in the way: wait for it to clear. Giving way, or coming up slowly behind a car, it brakes to a stop
 	# (there's room to); for a person in front, it stops at once.
-	held = next != null and rules != null and rules.blocked(self)
+	if ask:
+		_asked_route = route_version
+		held = next != null and rules != null and rules.blocked(self)
+		_hold = (rules.hold_of(self) if rules != null else "car") if held else ""
 	held_for = held_for + dt if held else 0.0
-	var hold := (rules.hold_of(self) if rules != null else "car") if held else ""
+	var hold := _hold if held else ""
 	var braking := vel > 0.0 and (hold == "way" or (hold == "car" and vel <= SLIDE))
 	if (held and not braking) or next == null:
 		vel = 0.0
+		_room_good = false
 		_animate(dt, false, held, _turn_ahead() if held else 0, 0.0)
 		return
-	var room := rules.room(self, vel) if rules != null else INF
+	if ask or not _room_good:
+		_room = rules.room(self, vel) if rules != null else INF
+		_room_good = true
+		_came = 0.0
+	var room := maxf(0.0, _room - _came)
 	var top := 0.0 if braking else minf(minf(speed, _fastest_ahead(speed)), sqrt(2.0 * BRAKE * room))
 	var before := vel
 	vel = minf(top, before + ACCEL * dt) if before < top else maxf(top, before - HARD_BRAKE * dt)
 	# Never further than the room ahead (braking the last bit up to a car, it's within it already).
 	var budget := vel * dt if hold == "car" else minf(vel * dt, room)
 	var moved := budget > 1e-6
+	_came += budget
 	while budget > 1e-6 and not _path.is_empty():
 		var target: Vector2 = _path[0]
 		var dist := position.distance_to(target)

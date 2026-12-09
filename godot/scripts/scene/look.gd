@@ -2,7 +2,7 @@ class_name Look
 extends RefCounted
 ## The town's light and the picture settings, as chosen on a phone in the look tests: the web game's sun, sky and fog
 ## (exported beside the lot by scripts/export-godot-scene.cjs), and the settings that matched it there (4x smoothing,
-## the web game's resolution with steps down when slow, soft shadows from one 2048 map, smooth textures).
+## the web game's resolution with steps down when slow, soft shadows from one 1024 map, smooth textures).
 
 ## How far the hemisphere light's colour leans from the sky's towards the ground's, for the one ambient colour Godot
 ## has: the camera looks down on mostly flat, sky-facing ground.
@@ -32,6 +32,8 @@ var smoothing_leaks := false
 var adaptive := AdaptiveResolution.new()
 var _viewport: Viewport
 var _sun: DirectionalLight3D
+## The shadow map's size (pixels square).
+var shadow_map := 1024
 ## Every material with a texture, for the texture filtering switch.
 var _textured: Array[BaseMaterial3D] = []
 ## Screen pixels per point (Android's density: 2.75 on a 440 dpi phone).
@@ -136,9 +138,10 @@ func apply(setting: String, option: Variant = null) -> void:
 			var soft: bool = option == "soft"
 			_sun.shadow_blur = 1.5 if soft else 0.0
 			RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if soft else RenderingServer.SHADOW_QUALITY_HARD)
-			# One 2048 map over the 50 m the camera sees, as the web game draws one 2048 map over the lot: a 4096 map in
-			# two splits looked no better and cost three times as much (measured).
-			RenderingServer.directional_shadow_atlas_set_size(2048, true)
+			# One map over the 50 m the camera sees (the web game draws one 2048 map over the whole lot): 1024 square
+			# looked the same as 2048 at a phone's resolution, a little softer, and a phone's graphics chip writes and
+			# reads a quarter as much for it each frame (no shadows ran 8 frames a second faster on an Adreno 618).
+			RenderingServer.directional_shadow_atlas_set_size(shadow_map, true)
 			_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 			_sun.directional_shadow_max_distance = 50.0
 		"textures":

@@ -5,9 +5,11 @@ extends RefCounted
 ## multisampling: it costs less sharpness than drawing fewer pixels), the next one the resolution, by one step only
 ## (lower looked too blurry on a phone). What counts is the typical frame of a few seconds (the average once the
 ## slowest tenth is set aside), so a one-off stall (something loading) doesn't count as running slow; and it takes
-## two slow stretches in a row to step. A step that doesn't make the game faster is undone, and then it stops trying
-## (the phone is busy with something else, and a blurrier picture would cost sharpness for nothing), unless the game
-## later gets clearly slower (a phone that has warmed up and slowed its graphics chip). It never steps back up.
+## two slow stretches in a row to step. A step that doesn't make the game faster is undone: if it was the smoothing's
+## (smoothing costs an Adreno chip next to nothing), the resolution's step is tried next instead; if it was the
+## resolution's, it stops trying (the phone is busy with something else, and a blurrier picture would cost sharpness
+## for nothing), unless the game later gets clearly slower (a phone that has warmed up and slowed its graphics chip).
+## It never steps back up.
 
 ## The share of the slowest frames of a stretch left out of its average (stalls, not speed).
 const SET_ASIDE := 0.1
@@ -33,6 +35,8 @@ signal changed
 var level := 0
 ## The first step lowers the smoothing (only while it's on its best setting).
 var smoothing_first := true
+## Lowering the smoothing was tried and didn't help: it's left alone from then on.
+var _smoothing_no_help := false
 var _times := PackedFloat32Array()
 var _time := 0.0
 var _age := 0.0
@@ -45,17 +49,22 @@ var _gave_up_at := -1.0
 
 ## Multiplier on the starting resolution, 1 = full.
 func scale() -> float:
-	var steps := level - (1 if smoothing_first else 0)
+	var steps := level - (1 if _smoothing_step() else 0)
 	return maxf(MIN_SCALE, snappedf(1.0 - STEP * maxi(0, steps), 0.01))
 
 
 ## The smoothing is lowered (one step down, while it was first in line).
 func smoothing_lowered() -> bool:
-	return smoothing_first and level >= 1
+	return _smoothing_step() and level >= 1
+
+
+## Whether the first step is the smoothing's.
+func _smoothing_step() -> bool:
+	return smoothing_first and not _smoothing_no_help
 
 
 func _lowest() -> bool:
-	return scale() <= MIN_SCALE and (not smoothing_first or level >= 1)
+	return scale() <= MIN_SCALE and (not _smoothing_step() or level >= 1)
 
 
 ## Seconds between two drawn frames.
@@ -83,7 +92,10 @@ func tick(dt: float) -> void:
 		_before = -1.0
 		if not helped:
 			level = maxi(0, level - 1)
-			_gave_up_at = fps
+			if level == 0 and _smoothing_step():
+				_smoothing_no_help = true
+			else:
+				_gave_up_at = fps
 			changed.emit()
 			return
 	if _gave_up_at >= 0.0:
