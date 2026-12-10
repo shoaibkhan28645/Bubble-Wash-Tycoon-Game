@@ -187,7 +187,7 @@ func spawn(car_def: Dictionary, at: Vector2, approach: Array, goal: Vector2, pay
 	manual = false
 	supplied = false
 	station = null
-	needs = wanted
+	needs = wanted.duplicate()
 	served = []
 	shopping = false
 	away = false

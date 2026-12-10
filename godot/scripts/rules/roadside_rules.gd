@@ -16,7 +16,32 @@ const CAMERA_BACK_MARGIN := 6.0
 const WAIT_SECONDS := 6.0
 ## What the player can't walk through, per building: half width, half depth, and an offset from where it's built.
 const BAY_WALLS := [[0.2, 2.48, -2.0, 0.1], [0.2, 2.48, 2.0, 0.1], [0.22, 0.42, -1.95, 1.55]]
-const SOLID := {"bay1": BAY_WALLS, "bay2": BAY_WALLS, "register": [[1.0, 0.45]], "soap": [[1.1, 0.4]], "vending": [[0.65, 0.45]], "sign": [[0.35, 0.35]]}
+## (The web game's src/systems/buildings.ts SOLID.)
+const SOLID := {
+	"bay1": BAY_WALLS,
+	"bay2": BAY_WALLS,
+	"register": [[1.0, 0.45]],
+	"soap": [[1.1, 0.4]],
+	"vending": [[0.65, 0.45]],
+	"sign": [[0.35, 0.35]],
+	# The tunnel, its water tank and its control box.
+	"tunnel": [[2.1, 4.3], [0.5, 0.5, 2.62, 2.6], [0.3, 0.45, -2.42, -1.6]],
+	"truck": [[2.2, 1.1]],
+	# The contracts board's posts (the board is between them, up high).
+	"board": [[1.15, 0.2]],
+	# The Duck Fountain's basin.
+	"landmark": [[2.2, 2.2]],
+	# The dryer's blower towers, its towel rack and laundry basket.
+	"dryer": [[0.38, 0.85, -1.95, 0.0], [0.38, 0.85, 1.95, 0.0], [0.25, 0.4, -2.65, 1.25], [0.27, 0.27, -2.65, 0.35]],
+	# The wax station's towers and its cart.
+	"wax": [[0.36, 0.66, -1.95, 0.0], [0.36, 0.66, 1.95, 0.0], [0.32, 0.42, -2.6, 1.2]],
+	# The detailing garage's walls, and its tool chest, tyre stack and vacuum outside.
+	"garage": [[0.14, 2.05, -2.0, 0.0], [0.14, 2.05, 2.0, 0.0], [0.27, 0.42, -2.55, -0.5], [0.4, 0.4, -2.55, 1.3], [0.3, 0.3, 2.55, 1.3]],
+	# The pump island and the price sign by the road.
+	"pump1": [[1.7, 0.5], [0.35, 0.25, -5.9, 4.6]],
+	# The shop, and its till out front (render/models/mart.ts MART_TILL_Z).
+	"mart": [[2.45, 1.85], [1.15, 0.35, 0.0, 3.6]],
+}
 
 var state: GameState
 var fx := Fx.new()
@@ -88,6 +113,7 @@ func _init(game_state: GameState, slice_only := true, rand: Callable = randf) ->
 func _people() -> Array[Vector2]:
 	var out: Array[Vector2] = [hero.position]
 	out.append_array(staff.positions())
+	out.append_array(traffic.mart.positions())
 	return out
 
 

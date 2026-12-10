@@ -11,10 +11,18 @@ static var stations: Dictionary = _json("stations")
 static var needs: Dictionary = _json("needs")
 static var upgrades: Dictionary = _json("upgrades")
 static var characters: Dictionary = _json("characters")
-## The town being played: its id, its pads (in unlock order) and its layout.
+static var ads: Dictionary = _json("ads")
+static var jobs: Variant = _json("jobs")
+static var contracts: Variant = _json("contracts")
+static var daily: Variant = _json("daily")
+static var shop: Variant = _json("shop")
+static var ranks: Variant = _json("ranks")
+## The town being played: its id, its pads (in unlock order), its layout, goals and story.
 static var town_id := "roadside"
 static var pads: Array = _json("towns/roadside/pads")
 static var layout := TownLayout.new(_json("towns/roadside/layout"))
+static var goals: Variant = _json("towns/roadside/goals")
+static var story: Variant = _json("towns/roadside/story")
 
 ## Half the gap in the lot's side hedge where each driveway goes out (art: render/terrain.ts).
 const DRIVEWAY_GAP := 1.75
@@ -40,6 +48,8 @@ static func use_town(id: String) -> void:
 	town_id = id
 	pads = _json("towns/%s/pads" % id)
 	layout = TownLayout.new(_json("towns/%s/layout" % id))
+	goals = _json("towns/%s/goals" % id)
+	story = _json("towns/%s/story" % id)
 
 
 ## A station kind's definition (stations.json); an error for a kind it doesn't have.

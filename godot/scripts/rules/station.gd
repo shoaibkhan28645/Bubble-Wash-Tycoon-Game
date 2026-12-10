@@ -26,6 +26,8 @@ var ring_visible := false
 var ring_fill := 0.0
 var ring_empty := false
 var ring_hurry := false
+## Where the ring hangs (Vector3), if not over the station's middle: side-by-side pumps' rings don't overlap.
+var ring_at: Variant = null
 
 
 func _init(station_id: String, station_kind: String, spot: Vector2, size_m: Vector2, padding: float) -> void:
@@ -45,6 +47,11 @@ func is_idle() -> bool:
 ## A customer here who still needs this station's service.
 func needs_work() -> bool:
 	return customer != null and customer.state == Car.WAITING
+
+
+## Moves the progress ring (e.g. so side-by-side pumps' rings don't overlap).
+func move_ring(x: float, y: float, z: float) -> void:
+	ring_at = Vector3(x, y, z)
 
 
 ## Shows the progress ring (and an "empty supply" warning, or that the driver is losing patience).

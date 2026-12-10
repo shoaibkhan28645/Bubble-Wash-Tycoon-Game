@@ -79,6 +79,14 @@ func _bill(car: Car) -> Dictionary:
 	return {"pay": pay, "tip": tip}
 
 
+## A driver bought a can at the vending machine.
+func sell_snack(at: Vector2) -> void:
+	var pay: float = Data.tuning.vending.pay
+	_cash.add("vending", pay)
+	_fx.floater("+%s 🥤" % Economy.format_cash(pay), Vector3(at.x, 2.2, at.y), "tip")
+	_on_paid.call({"amount": pay, "tip": 0.0, "automated": true, "at": at, "car": null, "bonus": false, "snack": true})
+
+
 ## How a visit went ("happy", "okay", "angry") moves the star rating.
 func rate(outcome: String) -> void:
 	if outcome == "angry":

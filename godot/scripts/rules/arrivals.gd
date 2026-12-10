@@ -1,9 +1,11 @@
 class_name Arrivals
 extends RefCounted
 ## Cars arriving: a new one when the arrival timer says (stars and the sign speed it up), with a ticket of what it
-## wants; the golden VIP every few minutes. The web game's src/systems/arrivals.ts, for the wash bays. Still to come
-## with their pads: fuel customers (the forecourt), the tunnel's lane, the valet, the Car of the Day and the ad's
-## convoy.
+## wants (fuel cars to the forecourt); the golden VIP every few minutes; and the valet moving cars from a long line to
+## an idle lane. The web game's src/systems/arrivals.ts.
+
+## The valet walks to a car it moved, then back to its spot after this long.
+const VALET_CALL_SECONDS := 4.0
 
 ## A new car only comes on where the road is clear this far either side.
 const SPAWN_ROOM := 6.0
@@ -14,6 +16,18 @@ const HALF_CAR := 1.9
 
 ## The town's story: a rival across the road takes some customers (below 1).
 var rate_factor := 1.0
+## The town's story: a rush where every car comes dirtier and pays more: {"dirt", "payMultiplier"} ({} for none).
+var rush := {}
+## Where the valet is needed (a car it just moved), or null.
+var valet_call: Variant = null
+var _forecourt: Forecourt
+## () -> bool: the Mini-Mart is selling (snacks can be on a ticket).
+var _snacks: Callable
+var _valet_timer := 0.0
+var _valet_call_age := 0.0
+## Golden VIPs still to come in a rewarded convoy, and the gap before the next.
+var _convoy_left := 0
+var _convoy_timer := 0.0
 var _pool: CarPool
 var _layout: TownLayout
 var _state: GameState
@@ -25,7 +39,9 @@ var _spawn_timer := INF
 var _vip_timer: float
 
 
-func _init(pool: CarPool, layout: TownLayout, state: GameState, lanes: Callable, fx: Fx, rand: Callable = randf) -> void:
+func _init(pool: CarPool, layout: TownLayout, state: GameState, lanes: Callable, forecourt: Forecourt, snacks: Callable, fx: Fx, rand: Callable = randf) -> void:
+	_forecourt = forecourt
+	_snacks = snacks
 	_pool = pool
 	_layout = layout
 	_state = state
@@ -38,6 +54,8 @@ func _init(pool: CarPool, layout: TownLayout, state: GameState, lanes: Callable,
 
 ## Where the `index`-th waiting car parks in a lane's line.
 static func slot_of(lane: Station, index: int, layout: TownLayout) -> Vector2:
+	if lane is Tunnel:
+		return (lane as Tunnel).slot(index)
 	return Vector2(lane.at.x, lane.at.y - layout.queue_gap * (index + 1))
 
 
@@ -61,10 +79,13 @@ static func unlocked_sum(state: GameState, effect: String) -> float:
 func update(dt: float) -> void:
 	_spawn(dt)
 	_spawn_vip(dt)
+	_spawn_convoy(dt)
+	_rebalance(dt)
 
 
 func _spawn(dt: float) -> void:
 	var sign_bonus := unlocked_sum(_state, "arrivalBonus")
+	# The Bunting: cars come more often.
 	var interval := Economy.spawn_seconds(Data.tuning.cars.spawnSeconds, _state.stars, Data.tuning.stars.arrivalPerStar, sign_bonus) / rate_factor / Perks.boost_here(_state, "arrivals")
 	_spawn_timer = minf(interval, _spawn_timer + dt)
 	if _spawn_timer < interval or not _road_clear():
@@ -73,13 +94,26 @@ func _spawn(dt: float) -> void:
 	if types.is_empty():
 		return
 	var picked: Dictionary = types[int(_rand.call() * types.size())]
-	# (No pumps and no Mini-Mart in the slice: every ticket is a wash.)
-	var can_serve := func(need: String) -> bool: return need == "wash"
-	var _needs := Tickets.roll_ticket(can_serve, _rand)
-	var lane := wash_lane_for(picked, false)
+	var def: Dictionary = rushed(picked, rush) if not rush.is_empty() else picked
+	var can_serve := func(need: String) -> bool: return need == "wash" or (need == "fuel" and not _forecourt.pumps.is_empty()) or (need == "snack" and _snacks.call())
+	var needs := Tickets.roll_ticket(can_serve, _rand)
+	# Once the fuel pump opens, the next car wants fuel and a wash, to show the combo.
+	if not _forecourt.pumps.is_empty() and not _state.flags.has("firstCombo"):
+		_state.flags.append("firstCombo")
+		needs = ["fuel", "wash"]
+	if needs[0] == "fuel":
+		if _forecourt.has_room():
+			_add_fuel_car(def, needs)
+			_spawn_timer = 0.0
+			return
+		# Forecourt full: a car that also wants a wash comes just for that (snacks are only sold at the pumps).
+		if not needs.has("wash"):
+			return
+		needs = ["wash"]
+	var lane := wash_lane_for(def, false)
 	if lane == null:
 		return
-	_add_car(picked, picked, lane, lane.queue.size())
+	_add_car(def, def, lane, lane.queue.size())
 	_spawn_timer = 0.0
 
 
@@ -139,6 +173,39 @@ func _add_vip() -> bool:
 	return true
 
 
+## Rewarded ad: a convoy of golden VIPs, a few seconds apart.
+func call_convoy(cars: int) -> void:
+	_convoy_left += cars
+
+
+func _spawn_convoy(dt: float) -> void:
+	_convoy_timer -= dt
+	if _convoy_left <= 0 or _convoy_timer > 0.0:
+		return
+	if _add_vip():
+		_convoy_left -= 1
+	_convoy_timer = Data.ads.convoy.spacingSeconds
+
+
+## The Car of the Day: joins the shortest bay line and pays its multiplier on the best regular car. False if there's
+## no room.
+func add_special(def: Dictionary, patience: float) -> bool:
+	if not _road_clear():
+		return false
+	var best := _best_car()
+	var lane := wash_lane_for(def, false) if not best.is_empty() else null
+	if lane == null:
+		return false
+	var pay_def := def.duplicate()
+	pay_def.basePay = best.basePay
+	var car := _add_car(def, pay_def, lane, lane.queue.size())
+	car.patience_max = patience
+	car.patience = patience
+	car.wants_detail = true
+	_fx.sound("vip")
+	return true
+
+
 func _best_car() -> Dictionary:
 	var best := {}
 	for car in _available_cars():
@@ -177,6 +244,12 @@ func _new_car(def: Dictionary, pay_def: Dictionary, turn_x: float, goal: Vector2
 	return car
 
 
+## A car that wants fuel (first): in at the forecourt entry, to wait for a pump.
+func _add_fuel_car(def: Dictionary, needs: Array) -> void:
+	var spot := _forecourt.wait_spot()
+	_forecourt.line.append(_new_car(def, def, spot.x, spot, needs))
+
+
 func _add_car(def: Dictionary, pay_def: Dictionary, lane: Station, index: int) -> Car:
 	var car := _new_car(def, pay_def, lane.at.x, slot_of(lane, index, _layout), ["wash"])
 	lane.queue.insert(index, car)
@@ -194,7 +267,7 @@ func wash_lane_for(def: Dictionary, vip: bool) -> Station:
 		if not Lanes.can_use(def.dirt, vip, lane.kind):
 			continue
 		var capacity := _capacity(lane)
-		var used := lane.queue.size() + (1 if lane.customer != null else 0)
+		var used := lane.queue.size() + ((lane as Tunnel).inside.size() if lane is Tunnel else (1 if lane.customer != null else 0))
 		if (not vip and used >= capacity) or lane.queue.size() >= queue_room(lane, _layout):
 			continue
 		if used / capacity < best_load:
@@ -204,6 +277,8 @@ func wash_lane_for(def: Dictionary, vip: bool) -> Station:
 
 
 func _capacity(lane: Station) -> float:
+	if lane is Tunnel:
+		return Tunnel.capacity + Data.station_def("tunnel").get("queueSpots", 0.0)
 	return 1.0 + Economy.queue_spots(Data.tuning.cars.queueSpots, Data.upgrades.kinds.get("queue"), _state.level(lane.id + ".queue"))
 
 
@@ -213,4 +288,48 @@ func _available_cars() -> Array:
 	for car in Data.cars:
 		if car.unlockedBy != null and _state.unlocked.has(car.unlockedBy):
 			out.append(car)
+	return out
+
+
+## Valet: when a lane sits idle and another has cars waiting, drive one over.
+func _rebalance(dt: float) -> void:
+	_valet_timer -= dt
+	_valet_call_age += dt
+	if _valet_call_age > VALET_CALL_SECONDS:
+		valet_call = null
+	if _valet_timer > 0.0 or not _state.unlocked.has("valet"):
+		return
+	_valet_timer = Data.tuning.valet.checkSeconds
+	var lanes: Array = _lanes.call()
+	var move := Lanes.pick_rebalance(lanes)
+	if move.is_empty():
+		return
+	var car: Car = move.car
+	var from: Station = move.from
+	var to: Station = move.to
+	# It drives across the lot in front of the lanes in between: only while nobody is waiting in them.
+	var left := minf(from.at.x, to.at.x)
+	var right := maxf(from.at.x, to.at.x)
+	for lane: Station in lanes:
+		if lane.at.x > left and lane.at.x < right and not lane.queue.is_empty():
+			return
+	from.queue.pop_front()
+	for i in from.queue.size():
+		from.queue[i].drive_to(slot_of(from, i, _layout))
+	var target := slot_of(to, to.queue.size(), _layout)
+	var p := car.position
+	# Pull out sideways, then drive along to the other line.
+	var z := maxf(p.y, target.y)
+	car.follow([Vector2(p.x, z), Vector2(target.x, z), target])
+	car.state = Car.ARRIVING
+	to.queue.append(car)
+	valet_call = p
+	_valet_call_age = 0.0
+
+
+## A car in a rush: dirtier (swamp mud stays swamp mud, so it still goes to the tunnel) and paying more.
+static func rushed(def: Dictionary, a_rush: Dictionary) -> Dictionary:
+	var out := def.duplicate()
+	out.dirt = "swamp" if def.dirt == "swamp" else a_rush.dirt
+	out.payMultiplier = def.get("payMultiplier", 1.0) * a_rush.payMultiplier
 	return out

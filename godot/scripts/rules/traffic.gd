@@ -1,12 +1,20 @@
 class_name Traffic
 extends RefCounted
-## Every car's journey: arrive from the road, wait in a bay's line, get washed, pay and leave. Patience drains while
-## waiting; tips and stars follow from it. The web game's src/systems/traffic.ts, for the hand-wash bays (the
-## forecourt, tunnel, finishing stations and Mini-Mart come with their pads).
+## Every car's journey: arrive from the road, fill up at the forecourt, wait in a wash lane's line, get washed (by
+## hand in a bay or on the tunnel's conveyor), on through the finishing stations, pay and leave; the drivers who want
+## a snack walk over to the Mini-Mart while they fill up. Patience drains while waiting; tips and stars follow from
+## it. The web game's src/systems/traffic.ts.
 
 const BUBBLE_SECONDS := 0.07
 
 var bays: Array[Station] = []
+var tunnel: Tunnel = null
+var forecourt: Forecourt
+## The Mini-Mart across the road, where drivers at the pumps buy snacks.
+var mart: Mart
+## Drivers who get out while waiting in line (the vending machine): an object with update(dt, lanes) and positions(),
+## or null.
+var drivers: Object = null
 ## Dryer, waxing station and garage, in the order cars visit them.
 var finishing: Array[Station] = []
 var arrivals: Arrivals
@@ -29,15 +37,32 @@ func _init(pool: CarPool, layout: TownLayout, state: GameState, cash: CashSystem
 	_fx = fx
 	till = Till.new(layout, state, cash, fx, on_paid)
 	_departures = Departures.new(pool, fx, func(_car: Car) -> void: pass)
-	arrivals = Arrivals.new(pool, layout, state, lanes, fx, rand)
+	forecourt = Forecourt.new(layout)
+	# (Served, the snack goes on the car's bill.)
+	mart = Mart.new(layout, func(_car: Car, at: Vector2) -> void:
+		fx.floater("🥤", Vector3(at.x, 2.2, at.y), "tip")
+		fx.sound("pick"))
+	arrivals = Arrivals.new(pool, layout, state, lanes, forecourt, mart.selling, fx, rand)
 	_journeys = Journeys.new(self, layout, till, _departures)
 
 
-## Adds the station a built pad provides: a hand-wash bay (or a finishing station).
+## Where the valet is needed (a car it just moved), or null.
+func valet_call() -> Variant:
+	return arrivals.valet_call
+
+
+## Calls `fn` whenever a customer leaves unhappy.
+func on_lost_customer(fn: Callable) -> void:
+	till.on_angry = fn
+
+
+## Adds the station a built pad provides: a bay, a fuel pump, the tunnel, the dryer, waxing station or garage.
 func add_station(pad_id: String) -> void:
 	var pad = Data.pad_by_id(pad_id)
 	if pad == null:
 		return
+	if pad.effects.get("mart", false):
+		mart.is_open = true
 	var kind: String = "bay" if pad.effects.has("bay") else ("pump" if pad.effects.has("pump") else pad.effects.get("station", ""))
 	if kind.is_empty() or not _layout.pads.has(pad_id):
 		return
@@ -45,7 +70,13 @@ func add_station(pad_id: String) -> void:
 		if s.id == pad_id:
 			return
 	var def := Data.station_def(kind)
-	if def.flow == "forecourt" or def.flow == "conveyor" or def.get("size") == null:
+	if def.flow == "forecourt":
+		forecourt.add_pump(pad_id)
+		return
+	if def.flow == "conveyor":
+		tunnel = Tunnel.new(_layout.pads[pad_id], _layout.sizes.tunnel)
+		return
+	if def.get("size") == null:
 		return
 	var station := Station.new(pad_id, kind, _layout.pads[pad_id], _layout.sizes[def.size], def.padding)
 	# Washers stand inside the bay, between the car and its outer wall.
@@ -58,12 +89,28 @@ func add_station(pad_id: String) -> void:
 
 
 func all() -> Array[Station]:
-	return bays + finishing
+	var out: Array[Station] = bays.duplicate()
+	if tunnel != null:
+		out.append(tunnel)
+	out.append_array(finishing)
+	out.append_array(forecourt.pumps)
+	if mart.is_open:
+		out.append(mart.counter)
+	return out
 
 
-## The wash lanes: the bays.
+## The wash lanes: the bays and the tunnel.
 func lanes() -> Array[Station]:
-	return bays
+	if tunnel == null:
+		return bays
+	var out: Array[Station] = bays.duplicate()
+	out.append(tunnel)
+	return out
+
+
+## A car is in the tunnel (its brushes spin fast).
+func tunnel_busy() -> bool:
+	return tunnel != null and not tunnel.inside.is_empty()
 
 
 ## One frame: cars arrive, lines move up, stations are worked. `work(station) -> {"rate", "by_player"}`; `supplies`
@@ -75,8 +122,25 @@ func update(dt: float, work: Callable, supplies: Object = null) -> bool:
 		_journeys.advance_queue(lane)
 		for car in lane.queue.duplicate():
 			_wait(dt, car)
-	for station in all():
+	if drivers != null:
+		drivers.update(dt, lanes())
+	forecourt.advance()
+	for car in forecourt.line.duplicate():
+		_wait(dt, car)
+	for station: Station in bays + finishing + forecourt.pumps:
 		if _serve(dt, station, work.call(station), supplies):
+			player_working = true
+	if tunnel != null:
+		tunnel.run(dt * boost, _state.level("tunnel.speed"), supplies,
+			func(car: Car) -> void: _bubbles(dt, car),
+			func(car: Car) -> void: _finish_job(tunnel, car),
+			func(car: Car) -> void: _journeys.drain_patience(car, dt),
+			func(car: Car) -> void: _journeys.move_on(dt, tunnel, car))
+	if mart.is_open:
+		var till_work: Dictionary = work.call(mart.counter)
+		# The checkout's speed upgrade (the clerk's own is in their rate).
+		mart.update(dt, till_work.rate / Economy.level_factor(Data.upgrades.kinds.speed, _state.level("mart.speed")), boost)
+		if till_work.by_player and mart.counter.serving:
 			player_working = true
 	_departures.update(dt)
 	_update_moods()
@@ -103,6 +167,12 @@ func _serve(dt: float, station: Station, w: Dictionary, supplies: Object) -> boo
 	car.update(dt, Data.tuning.cars.speed)
 	if car.state == Car.ENTERING and car.is_arrived():
 		car.state = Car.WAITING
+		# Pulled up at a pump: the driver who wants a snack walks over to the Mini-Mart.
+		if station.def.flow == "forecourt" and car.wants("snack"):
+			if mart.selling():
+				mart.send_shopper(car, station)
+			else:
+				car.needs = car.needs.filter(func(n: String) -> bool: return n != "snack")
 	var by_player := false
 	var stalled := false
 	if car.state == Car.WAITING:
@@ -175,6 +245,11 @@ func busy(kind: String) -> bool:
 	return false
 
 
+## A driver bought a can at the vending machine.
+func sell_snack(at: Vector2) -> void:
+	till.sell_snack(at)
+
+
 ## Mood bubbles over every car that is waiting.
 func _update_moods() -> void:
 	moods.clear()
@@ -182,6 +257,17 @@ func _update_moods() -> void:
 		for car in lane.queue:
 			if car.state == Car.QUEUED:
 				moods.append({"car": car, "beside": false})
-	for station in all():
+	for car in forecourt.line:
+		if car.state == Car.QUEUED:
+			moods.append({"car": car, "beside": false})
+	for station: Station in bays + finishing:
 		if station.customer != null and station.customer.state == Car.WAITING:
 			moods.append({"car": station.customer, "beside": true})
+	# At the pump the gauge ring shows while filling up; the bubble only if it then waits for room in a wash lane.
+	for pump in forecourt.pumps:
+		if pump.customer != null and pump.customer.state == Car.DONE:
+			moods.append({"car": pump.customer, "beside": true})
+	if tunnel != null:
+		for car in tunnel.inside:
+			if car.state == Car.WAITING and not car.supplied:
+				moods.append({"car": car, "beside": true})

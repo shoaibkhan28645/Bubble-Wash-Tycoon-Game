@@ -39,6 +39,12 @@ var early_exit_z := 0.0
 var side_street_x := 0.0
 var leave_x := 0.0
 var queue_gap := 0.0
+## The fuel forecourt across the road: {"entryX", "exitX", "waitZ", "leaveX"} ({} for none).
+var forecourt: Dictionary = {}
+## The Mini-Mart's till: where it is, the zone it's served from, and the spots its line stands on.
+var mart_counter := Vector2.ZERO
+var mart_zone := Rect2()
+var mart_queue: Array[Vector2] = []
 ## Station sizes by kind (bay, station, tunnel, garage, pump): Vector2(width, length).
 var sizes: Dictionary = {}
 
@@ -85,6 +91,12 @@ func _init(d: Dictionary) -> void:
 	for kind in ["bay", "station", "tunnel", "garage", "pump"]:
 		if d.has(kind):
 			sizes[kind] = Vector2(d[kind].width, d[kind].length)
+	forecourt = d.get("forecourt", {})
+	if d.has("mart"):
+		mart_counter = Geo.point(d.mart.counter)
+		mart_zone = Geo.rect_of(d.mart.zone)
+		for q in d.mart.queue:
+			mart_queue.append(Geo.point(q))
 
 
 ## A town with a road and car lanes (the car wash's), not a farm or a park.
