@@ -110,4 +110,5 @@ static func equip(state: GameState, id: String) -> bool:
 		state.wardrobe.hidden = state.wardrobe.hidden.filter(func(h: String) -> bool: return h != id)
 	else:
 		state.wardrobe.equipped[item.slot] = id
+	Perks.changed()
 	return true

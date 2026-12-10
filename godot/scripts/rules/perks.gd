@@ -20,6 +20,9 @@ const PAY_CAP := 0.25
 ## The last table worked out, and what it was worked out for (perks are read many times a frame).
 static var _cached_key := ""
 static var _cached := {}
+static var _seen_state := 0
+static var _seen_at := -1.0
+static var _seen_town := ""
 
 
 ## A perk at an item's level: each level past the first adds half of it again (+10%, +15%, +20%), or one more item.
@@ -83,14 +86,25 @@ static func _table(from: Array[Dictionary], rank_walk: float, town: String) -> D
 
 ## A perk's total for a town, from everything worn and up (and ranks), capped. 0: none.
 static func value(state: GameState, kind: String, town: String) -> float:
-	var w: Dictionary = state.wardrobe
-	var on: Dictionary = w.equipped
-	var rank_walk := Career.rank_perk(state, "walk")
-	var key := "%s|%s|%s|%s|%s|%d|%s|%s|%s" % [town, on.get("outfit", ""), on.get("hat", ""), on.get("trail", ""), on.get("brand", ""), w.owned.size(), ",".join(w.hidden), str(w.levels), rank_walk]
-	if key != _cached_key:
-		_cached_key = key
-		_cached = _table(sources(state), rank_walk, town)
+	# What's worn is looked at once a frame of play at most (the rules ask many times a frame); changed() makes the
+	# next call look again.
+	if state.get_instance_id() != _seen_state or state.play_seconds != _seen_at or town != _seen_town:
+		_seen_state = state.get_instance_id()
+		_seen_at = state.play_seconds
+		_seen_town = town
+		var w: Dictionary = state.wardrobe
+		var on: Dictionary = w.equipped
+		var rank_walk := Career.rank_perk(state, "walk")
+		var key := "%s|%s|%s|%s|%s|%d|%s|%s|%s" % [town, on.get("outfit", ""), on.get("hat", ""), on.get("trail", ""), on.get("brand", ""), w.owned.size(), ",".join(w.hidden), str(w.levels), rank_walk]
+		if key != _cached_key:
+			_cached_key = key
+			_cached = _table(sources(state), rank_walk, town)
 	return _cached.get(kind, 0.0)
+
+
+## Something worn (or the rank) changed: the next lookup works the perks out again.
+static func changed() -> void:
+	_seen_state = 0
 
 
 ## A perk's total in the town being played (0: none).
