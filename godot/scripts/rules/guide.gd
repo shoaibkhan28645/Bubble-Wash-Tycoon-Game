@@ -1,8 +1,7 @@
 class_name Guide
 ## Where the pointing hand goes, and what it says (one thing at a time, a few words): wash the first car, collect the
 ## cash, build each pad once it's affordable; while saving up, the hand stays on the work that pays for it. After the
-## tutorial it points at what holds the business up. The web game's src/systems/guide.ts (the soap, fuel and upgrade
-## steps come with their pads).
+## tutorial it points at what holds the business up. The web game's src/systems/guide.ts.
 
 ## The pad that ends the tutorial: the fuel attendant, the second helper (about minute 3).
 const TUTORIAL_ENDS_WITH := "attendant"
@@ -14,9 +13,16 @@ const TEXT := {
 	"guideCash": "Pick up your cash",
 	"guideBuild": "Stand here to build it",
 	"guideWork": "Stand here to serve this car",
+	"guideShelf": "Grab soap from the shelf",
+	"guideSoapBay": "Bring the soap to the bay",
+	"guideTill": "Serve the shopper at the till",
+	"guideSupplyShelf": "Grab supplies from the shelf",
+	"guideSupplyDrop": "Bring them to the station",
+	"guideFuel": "Fill up this car",
+	"guideUpgrade": "Upgrade your wash bay",
 }
 ## What the hand says over a station kept waiting, by its kind.
-const WAITING_TEXT := {"bay": "guideWash"}
+const WAITING_TEXT := {"bay": "guideWash", "pump": "guideFuel", "counter": "guideTill"}
 
 
 ## The first helper (the car wash's washer) is hired: no ads before.
@@ -30,7 +36,8 @@ static func tutorial_active(state: GameState) -> bool:
 
 
 ## The tutorial's step. `view`: {"first_car", "pile", "pile_cash", "pile_cap", "pad": {"at", "owed"} or {},
-## "next_car", "waiting": {"at", "kind"} or {}} (points are Vector2 or null). Returns {"at", "text"} or {}.
+## "shelf", "low_station", "carrying", "low_on_soap", "fuel_car", "next_car", "upgrade",
+## "waiting": {"at", "kind"} or {}} (points are Vector2 or null). Returns {"at", "text"} or {}.
 static func guide_target(state: GameState, view: Dictionary) -> Dictionary:
 	if not tutorial_active(state):
 		return {}
@@ -38,6 +45,10 @@ static func guide_target(state: GameState, view: Dictionary) -> Dictionary:
 		return _step(view.first_car, "guideWash")
 	if not state.has_flag("collected"):
 		return _step(view.pile, "guideCash")
+	if not state.has_flag("supplied") and view.low_station != null:
+		return _step(view.low_station, "guideSoapBay") if view.carrying else _step(view.shelf, "guideShelf")
+	if not state.has_flag("fueled") and view.fuel_car != null:
+		return _step(view.fuel_car, "guideFuel")
 	if not view.pad.is_empty() and state.cash >= view.pad.owed:
 		return _step(view.pad.at, "guideBuild")
 	# Saving up for the next build: the hand stays on the work that pays for it.
@@ -55,8 +66,17 @@ static func help_target(state: GameState, view: Dictionary) -> Dictionary:
 	var pile := _step(view.pile, "guideCash") if view.pile != null and _pile_worth_picking(state, view) else {}
 	if not pile.is_empty() and view.pile_cash >= PILE_NEARLY_FULL * view.pile_cap:
 		return pile
+	# Once, while saving for something big: the first upgrade.
+	if not state.has_flag("upgraded") and view.upgrade != null:
+		return {"at": view.upgrade, "text": "guideUpgrade"}
 	if not view.waiting.is_empty():
 		return {"at": view.waiting.at, "text": WAITING_TEXT.get(view.waiting.kind, "guideWork")}
+	# A station running out of its supply, until a runner's hired.
+	if not state.unlocked.has("runner") and view.low_station != null:
+		if view.carrying:
+			return {"at": view.low_station, "text": "guideSoapBay" if view.low_on_soap else "guideSupplyDrop"}
+		if view.shelf != null:
+			return {"at": view.shelf, "text": "guideShelf" if view.low_on_soap else "guideSupplyShelf"}
 	return pile
 
 

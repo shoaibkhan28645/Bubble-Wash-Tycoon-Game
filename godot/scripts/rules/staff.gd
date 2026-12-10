@@ -2,8 +2,9 @@ class_name StaffSystem
 extends RefCounted
 ## Staff (the web game's src/systems/staff.ts and staffPlan.ts): each hired helper works the stations of their role,
 ## always going to the car that has the least patience left, and takes a coffee break between cars after a stretch of
-## work. The slice hires the washer; the other roles' rounds (runner, cashier, manager, valet) come with their pads.
-## The scene draws each helper from `helpers`.
+## work. The runner carries supplies from the shelf, the cashier banks the cash piles, the manager walks a round of
+## the businesses (standing by a golden VIP's car while it's served), the valet goes to a car it moved. The scene
+## draws each helper from `helpers`.
 
 ## Hire pad id -> the role's key in characters.json "staff".
 const ROLES := {"washer": "washer", "runner": "runner", "dryerStaff": "dryer", "cashier": "cashier", "valet": "valet", "manager": "manager", "garage": "detailer", "attendant": "attendant", "clerk": "clerk"}
@@ -12,6 +13,11 @@ const WORKS := {"washer": ["bay"], "dryerStaff": ["dryer", "wax"], "garage": ["g
 ## What each worker holds while working a station.
 const TOOLS := {"washer": "sponge", "dryerStaff": "towel", "garage": "polisher", "attendant": "nozzle", "manager": "clipboard"}
 
+## The manager's note at each stop of the round; a stop given up on after this long (a car in the way).
+const NOTE_SECONDS := 2.6
+const STOP_GIVE_UP_SECONDS := 25.0
+## The cashier stays bent over a pile this long after picking it up.
+const PICK_UP_SECONDS := 0.7
 const RADIUS := 0.45
 ## How far inside a station's zone staff stand to work.
 const SIDE := 0.9
@@ -35,6 +41,17 @@ class Helper:
 	var working: Station = null
 	var on_break := 0.0
 	var worked := 0.0
+	## The runner's back (supplies), else null.
+	var carrier: Carrier = null
+	## Doing something with their hands where they stand (the manager's note), and what they face meanwhile.
+	var acting := 0.0
+	var act_face: Variant = null
+	## The cashier bent over a pile.
+	var hold := 0.0
+	## The manager: which stop of the round, how long at it, and keeping an eye on a golden VIP.
+	var round := 0
+	var stop_time := 0.0
+	var watching := false
 	var _path: Array[Vector2] = []
 	var _path_for: Variant = null
 	var _held := 0.0
@@ -98,13 +115,15 @@ class Helper:
 var helpers: Array[Helper] = []
 var _layout: TownLayout
 var _state: GameState
+var _cash: CashSystem
 var _nav: NavGrid
 var _nav_key := ""
 
 
-func _init(layout: TownLayout, state: GameState) -> void:
+func _init(layout: TownLayout, state: GameState, cash: CashSystem) -> void:
 	_layout = layout
 	_state = state
+	_cash = cash
 	_nav = NavGrid.new(layout.walk, Data.fixed_solids(layout), RADIUS)
 
 
@@ -117,7 +136,19 @@ func hire(pad_id: String) -> void:
 			return
 	var helper := Helper.new(pad_id, _layout.pads.get(pad_id, _home(pad_id)))
 	helper.target = _home(pad_id)
+	if pad_id == "runner":
+		# Fresh Mint (the brand theme): one more carried by every member of staff.
+		helper.carrier = Carrier.new(func() -> Vector2: return helper.position, func() -> int: return int(Data.tuning.supplies.carryBase + Economy.level_step(Data.upgrades.kinds.staffCarry, _state.level(pad_id + ".staffCarry")) + Perks.here(_state, "staffCarry")))
 	helpers.append(helper)
+
+
+## The runner's back: supplies.
+func carriers() -> Array[Carrier]:
+	var out: Array[Carrier] = []
+	for h in helpers:
+		if h.carrier != null:
+			out.append(h.carrier)
+	return out
 
 
 ## Where everyone is (cars wait for people in front of them).
@@ -136,9 +167,10 @@ func rate_for(station: Station) -> float:
 	return 0.0
 
 
-## One frame. `player_at(station) -> bool`: the hero is working it (staff leave it to them); `cars`: every car's
-## footprint (helpers wait for them, or go round).
-func update(dt: float, stations: Array[Station], obstacles: Array[Rect2], player_at: Callable, cars: Array[Rect2]) -> void:
+## One frame. `supplies`: what the runner carries (null in a town without them); `player_at(station) -> bool`: the hero
+## is working it (staff leave it to them); `valet_call`: where the valet is needed (a car it just moved), or null;
+## `cars`: every car's footprint (helpers wait for them, or go round).
+func update(dt: float, stations: Array[Station], supplies: Supplies, obstacles: Array[Rect2], player_at: Callable, valet_call: Variant, cars: Array[Rect2]) -> void:
 	_refresh_nav(obstacles)
 	var with_cars: Array = [null]
 	var around_cars := func(from: Vector2, to: Vector2) -> Array[Vector2]:
@@ -164,16 +196,141 @@ func update(dt: float, stations: Array[Station], obstacles: Array[Rect2], player
 		if _take_break(dt, helper):
 			helper.ground_speed = 0.0
 			continue
-		helper.assigned = pick_station(stations, WORKS.get(helper.role, []), helper.assigned, skip)
-		helper.target = side_of(helper.assigned, SIDE) if helper.assigned != null else _home(helper.role)
+		if helper.acting > 0.0:
+			helper.acting -= dt
+			if helper.act_face != null:
+				helper.face(helper.act_face)
+			helper.ground_speed = 0.0
+			continue
+		if helper.role == "runner":
+			if supplies != null:
+				_plan_run(helper, stations, supplies)
+		elif helper.role == "cashier":
+			_plan_cashier(dt, helper)
+		elif helper.role == "manager":
+			_plan_manager(dt, helper, stations)
+		elif helper.role == "valet":
+			helper.assigned = null
+			helper.target = valet_call if valet_call != null else _home(helper.role)
+		else:
+			helper.assigned = pick_station(stations, WORKS.get(helper.role, []), helper.assigned, skip)
+			helper.target = side_of(helper.assigned, SIDE) if helper.assigned != null else _home(helper.role)
 		var there := helper.walk(dt, speed, _nav, cars, around_cars)
+		if there and helper.role == "manager":
+			_manager_arrived(helper, stations)
 		# Work starts as soon as the helper is beside the station, even before the exact spot.
 		var station := helper.assigned
 		helper.working = station if station != null and Geo.inside(helper.position, station.zone) else null
 		if helper.working != null and there:
 			helper.face(helper.working.at)
-		if not there or helper.working != null:
+		if not there or helper.working != null or helper.carrier != null:
 			helper.worked += dt
+		if helper.carrier != null:
+			helper.carrier.update(dt)
+
+
+## The manager walks a round of the businesses with a clipboard, stopping at each for a note; while a golden VIP is
+## being served, they stand by its car.
+func _plan_manager(dt: float, helper: Helper, stations: Array[Station]) -> void:
+	helper.assigned = null
+	var vip := _vip_station(stations)
+	helper.watching = vip != null
+	if vip != null:
+		helper.target = Vector2(vip.at.x + 1.6, vip.zone.end.y + 0.3)
+		return
+	helper.stop_time += dt
+	if helper.stop_time > STOP_GIVE_UP_SECONDS:
+		helper.stop_time = 0.0
+		helper.round += 1
+	var stops := _round_stops()
+	helper.target = Geo.point(stops[helper.round % stops.size()]) if not stops.is_empty() else _home("manager")
+
+
+## At a stop: a note on the clipboard, facing the business, then on to the next. By a VIP: keep an eye on it.
+func _manager_arrived(helper: Helper, stations: Array[Station]) -> void:
+	if helper.watching:
+		var vip := _vip_station(stations)
+		if vip != null:
+			helper.act_face = vip.at
+			helper.acting = 1.0
+		return
+	var stops := _round_stops()
+	if stops.is_empty():
+		return
+	var stop: Dictionary = stops[helper.round % stops.size()]
+	helper.act_face = Geo.point(stop.look)
+	helper.acting = NOTE_SECONDS
+	helper.round += 1
+	helper.stop_time = 0.0
+
+
+## The stops of the manager's round at the businesses built so far.
+func _round_stops() -> Array:
+	return _layout.raw.get("managerRound", []).filter(func(s: Dictionary) -> bool: return _state.unlocked.has(s.after))
+
+
+## The station serving a golden VIP right now, if any.
+static func _vip_station(stations: Array[Station]) -> Station:
+	for s in stations:
+		var car := s.customer
+		if car != null and car.vip and (car.state == Car.ENTERING or car.state == Car.WAITING):
+			return s
+	return null
+
+
+## Cashier: walk to the fullest cash pile and bank it; wait by the register when all is collected.
+func _plan_cashier(dt: float, helper: Helper) -> void:
+	helper.assigned = null
+	# Stay bent over the pile for a moment after picking it up.
+	helper.hold = maxf(0.0, helper.hold - dt)
+	if helper.hold > 0.0:
+		return
+	if _cash.update(helper.position):
+		helper.target = helper.position
+		helper.hold = PICK_UP_SECONDS
+		return
+	var pile := _cash.fullest_pile()
+	helper.target = Vector2(pile.at.x + 0.6, pile.at.y + 0.6) if not pile.is_empty() else _home("cashier")
+
+
+func _plan_run(helper: Helper, stations: Array[Station], supplies: Supplies) -> void:
+	var plan := plan_runner(helper.carrier, stations, _state, supplies)
+	helper.assigned = null
+	if plan.kind == "drop":
+		helper.target = side_of(plan.station, SIDE)
+	elif plan.kind == "shelf" and _layout.pads.has("soap"):
+		helper.target = _layout.pads.soap + Vector2(0, 1)
+	else:
+		helper.target = _home("runner")
+
+
+## Runner: deliver what's carried to the emptiest station that has room; otherwise go to the shelf if something is
+## needed (also to swap back items nobody wants); otherwise wait at home (staffPlan.ts planRunner): {"kind": "drop",
+## "station"}, {"kind": "shelf"} or {"kind": "home"}.
+static func plan_runner(carrier: Carrier, stations: Array[Station], state: GameState, supplies: Supplies) -> Dictionary:
+	var per_item: float = Data.tuning.stations.usesPerItem
+	var top := Supplies.max_uses()
+	var drop: Station = null
+	var lowest := INF
+	for station in stations:
+		var type := station.supply
+		if type.is_empty() or not carrier.stack.has(type):
+			continue
+		var stock: float = state.supplies.get(station.id + "." + type, 0.0)
+		if stock + per_item <= top and stock < lowest:
+			drop = station
+			lowest = stock
+	if drop != null:
+		return {"kind": "drop", "station": drop}
+	var wanted := false
+	var surplus := false
+	for t in supplies.types():
+		var n := supplies.need(t, [carrier])
+		wanted = wanted or n > 0
+		surplus = surplus or n < 0
+	if wanted and (not carrier.full() or surplus):
+		return {"kind": "shelf"}
+	return {"kind": "home"}
 
 
 ## Coffee break after a stretch of work, but never in the middle of a car. True while on break.

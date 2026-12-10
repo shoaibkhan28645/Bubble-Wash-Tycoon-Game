@@ -53,6 +53,9 @@ var pads: PadSystem
 var upgrades: UpgradeSystem
 var staff: StaffSystem
 var hero: HeroMotion
+## What the hero carries (supplies from the shelf).
+var hero_carry: Carrier
+var supplies: Supplies
 ## Built pads still to be shown by the scene, in build order: [{"id", "animate"}].
 var built_queue: Array[Dictionary] = []
 ## Where the player may walk, and what the camera may show (margins included).
@@ -94,8 +97,13 @@ func _init(game_state: GameState, slice_only := true, rand: Callable = randf) ->
 	walkable = layout.walk
 	cash = CashSystem.new(layout, Data.tuning.cash, state, fx)
 	traffic = Traffic.new(pool, layout, state, cash, fx, _on_paid, rand)
-	staff = StaffSystem.new(layout, state)
-	hero = HeroMotion.new(layout.player_start, Data.tuning.player, func() -> float: return Perks.boost_here(state, "walk"))
+	staff = StaffSystem.new(layout, state, cash)
+	# Walk upgrades and perks add speed (and some only while carrying).
+	hero = HeroMotion.new(layout.player_start, Data.tuning.player, func() -> float: return Perks.boost_here(state, "walk") * (Perks.boost_here(state, "walkLoaded") if not hero_carry.stack.is_empty() else 1.0))
+	hero_carry = Carrier.new(func() -> Vector2: return hero.position, func() -> int: return int(Data.tuning.supplies.carryBase + Economy.level_step(Data.upgrades.kinds.carry, state.level("player.carry")) + Perks.here(state, "carry")))
+	supplies = Supplies.new(state, layout, traffic.all, fx, func(c: Carrier) -> void:
+		if c == hero_carry:
+			flag("supplied"))
 	Car.rules = RoadRules.new(func() -> Array[Car]: return pool.active, _people, func(p: Vector2) -> String: return Data.road_lane_at(layout, p), func() -> Variant: return hero.position)
 	pads = PadSystem.new(layout, Data.tuning.pads, state, fx, _on_built, _on_started, func(id: String) -> bool: return not _slice_only or SLICE_PADS.has(id))
 	upgrades = UpgradeSystem.new(layout, state, fx, _on_upgrade)
@@ -133,8 +141,12 @@ func step(dt: float, move: Vector2) -> void:
 	hero.update(dt, move, blocking, walkable)
 	pads.update(dt, hero.position)
 	upgrades.update(hero.position)
-	staff.update(dt, traffic.all(), solids, func(s: Station) -> bool: return Geo.inside(hero.position, s.zone), car_rects)
-	hero.scrubbing = traffic.update(dt, _work)
+	staff.update(dt, traffic.all(), supplies, solids, func(s: Station) -> bool: return Geo.inside(hero.position, s.zone), traffic.valet_call(), car_rects)
+	var carriers: Array = [hero_carry]
+	carriers.append_array(staff.carriers())
+	supplies.update(dt, carriers)
+	hero_carry.update(dt)
+	hero.scrubbing = traffic.update(dt, _work, supplies)
 	if cash.update(hero.position, true):
 		flag("collected")
 	hint = _guide(dt)
@@ -237,11 +249,31 @@ func _finish_builds() -> void:
 ## What the hand points at this frame: the tutorial, then help with what's holding things up.
 func _guide(dt: float) -> Dictionary:
 	var first: Car = traffic.bays[0].customer if not traffic.bays.is_empty() else null
+	var per_item: float = Data.tuning.stations.usesPerItem
+	# The station lowest on its supply, if it's nearly out (an empty one stops its cars).
+	var low: Station = null
+	var lowest := INF
+	for s in traffic.all():
+		if s.supply == "":
+			continue
+		var stock: float = state.supplies.get(s.id + "." + s.supply, 0.0)
+		if stock <= per_item and stock < lowest:
+			low = s
+			lowest = stock
+	# A car waiting in a bay with nobody washing it (the work that pays for the next build).
 	var next_car: Variant = null
 	for b in traffic.bays:
 		if b.customer != null and b.customer.state == Car.WAITING and staff.rate_for(b) == 0.0:
 			next_car = b.customer.position
 			break
+	var pump_car: Car = traffic.forecourt.pumps[0].customer if not traffic.forecourt.pumps.is_empty() else null
+	if pump_car != null and pump_car.manual and pump_car.served.has("fuel"):
+		flag("fueled")
+	var upgrade_at: Variant = layout.upgrade_pads.get("bay1")
+	var upgrade_cost := UpgradeSystem.cost_of("bay1.speed", int(state.level("bay1.speed")))
+	# Shown while the next pad is at least four upgrades away: the first builds aren't held up by it.
+	var saving := pads.current.is_empty() or pads.owed() >= 4.0 * upgrade_cost
+	var upgrade := state.unlocked.has("bay2") and upgrade_at != null and saving and state.cash >= upgrade_cost
 	var pile := cash.fullest_pile()
 	var view := {
 		"first_car": first.position if first != null and (first.state == Car.WAITING or first.state == Car.ENTERING) else null,
@@ -249,8 +281,14 @@ func _guide(dt: float) -> Dictionary:
 		"pile_cash": pile.get("cash", 0.0),
 		"pile_cap": cash.pile_cap(),
 		"pad": {} if pads.current.is_empty() else {"at": pads.at, "owed": pads.owed()},
-		"next_car": next_car,
+		"shelf": layout.pads.get("soap") if state.unlocked.has("soap") else null,
+		"low_station": low.at if low != null else null,
+		"carrying": low != null and hero_carry.count(low.supply) > 0,
+		"low_on_soap": low != null and low.supply == "soap",
 		"waiting": _kept(dt),
+		"fuel_car": pump_car.position if pump_car != null and pump_car.state == Car.WAITING else null,
+		"next_car": next_car,
+		"upgrade": upgrade_at if upgrade else null,
 	}
 	return Guide.guide_target(state, view) if Guide.tutorial_active(state) else Guide.help_target(state, view)
 
@@ -259,7 +297,7 @@ func _guide(dt: float) -> Dictionary:
 func _kept(dt: float) -> Dictionary:
 	var worst: Station = null
 	for s in traffic.all():
-		var someone := s.customer != null and s.customer.state == Car.WAITING
+		var someone: bool = s.serving if s is Mart.Counter else s.customer != null and s.customer.state == Car.WAITING
 		if not someone or staff.rate_for(s) > 0.0:
 			_waits.erase(s)
 			continue

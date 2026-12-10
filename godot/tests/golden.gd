@@ -138,6 +138,12 @@ func _guide(a: Array, help: bool) -> Variant:
 		"pad": {} if v.get("pad") == null else {"at": Geo.point(v.pad.at), "owed": v.pad.owed},
 		"next_car": pt.call("nextCar"),
 		"waiting": {} if v.get("waiting") == null else {"at": Geo.point(v.waiting.at), "kind": v.waiting.kind},
+		"shelf": pt.call("shelf"),
+		"low_station": pt.call("lowStation"),
+		"carrying": v.get("carrying", false),
+		"low_on_soap": v.get("lowOnSoap", false),
+		"fuel_car": pt.call("fuelCar"),
+		"upgrade": pt.call("upgrade"),
 	}
 	var step := Guide.help_target(state, view) if help else Guide.guide_target(state, view)
 	return null if step.is_empty() else {"at": [step.at.x, step.at.y], "text": step.text}

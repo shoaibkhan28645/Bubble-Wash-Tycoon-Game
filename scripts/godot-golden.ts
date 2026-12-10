@@ -113,6 +113,15 @@ const views: Partial<GuideView>[] = [
   { firstCar: null, pile: { x: -1.4, z: 5.7 }, pileCash: 450, pileCap: 500, pad: { at: { x: 1.5, z: -3 }, owed: 900 }, waiting: { at: { x: 2.7, z: -2.4 }, kind: 'bay' } },
   { firstCar: null, pile: { x: -1.4, z: 5.7 }, pileCash: 100, pileCap: 500, pad: { at: { x: 1.5, z: -3 }, owed: 900 }, waiting: null },
   { firstCar: null, pile: { x: -1.4, z: 5.7 }, pileCash: 300, pileCap: Number.POSITIVE_INFINITY, pad: null, waiting: null },
+  // Supplies running low, a car at the pump, the first upgrade.
+  { firstCar: null, pile: null, pileCash: 0, pileCap: 500, pad: { at: { x: 1.5, z: -3 }, owed: 900 }, shelf: { x: 6, z: 4 }, lowStation: { x: -4.5, z: -3 }, carrying: false, lowOnSoap: true },
+  { firstCar: null, pile: null, pileCash: 0, pileCap: 500, pad: { at: { x: 1.5, z: -3 }, owed: 900 }, shelf: { x: 6, z: 4 }, lowStation: { x: -4.5, z: -3 }, carrying: true, lowOnSoap: true },
+  { firstCar: null, pile: null, pileCash: 0, pileCap: 500, pad: { at: { x: 1.5, z: -3 }, owed: 900 }, shelf: { x: 6, z: 4 }, lowStation: { x: 9, z: -3 }, carrying: false, lowOnSoap: false },
+  { firstCar: null, pile: null, pileCash: 0, pileCap: 500, pad: { at: { x: 1.5, z: -3 }, owed: 900 }, shelf: { x: 6, z: 4 }, lowStation: { x: 9, z: -3 }, carrying: true, lowOnSoap: false },
+  { firstCar: null, pile: null, pileCash: 0, pileCap: 500, pad: { at: { x: 1.5, z: -3 }, owed: 50 }, fuelCar: { x: 12, z: -9 } },
+  { firstCar: null, pile: { x: -1.4, z: 5.7 }, pileCash: 100, pileCap: 500, pad: { at: { x: 1.5, z: -3 }, owed: 900 }, upgrade: { x: -6, z: -1 }, waiting: { at: { x: 12, z: -9 }, kind: 'pump' } },
+  { firstCar: null, pile: null, pileCash: 0, pileCap: 500, pad: { at: { x: 1.5, z: -3 }, owed: 900 }, waiting: { at: { x: 14, z: 8 }, kind: 'counter' }, lowStation: { x: -4.5, z: -3 }, shelf: { x: 6, z: 4 } },
+  { firstCar: null, pile: null, pileCash: 0, pileCap: 500, pad: null, waiting: { at: { x: 2, z: 2 }, kind: 'tunnel' } },
 ];
 const states = [
   { flags: [], cash: 0, unlocked: ['bay1'] },
@@ -120,6 +129,9 @@ const states = [
   { flags: ['washed', 'collected'], cash: 60, unlocked: ['bay1'] },
   { flags: ['washed', 'collected'], cash: 10, unlocked: ['bay1', 'register'] },
   { flags: ['washed', 'collected'], cash: 100, unlocked: ['bay1', 'register', 'washer', 'bay2', 'pump1', 'attendant'] },
+  { flags: ['washed', 'collected', 'supplied'], cash: 100, unlocked: ['bay1', 'register', 'washer', 'bay2', 'pump1'] },
+  { flags: ['washed', 'collected', 'supplied', 'fueled'], cash: 100, unlocked: ['bay1', 'register', 'washer', 'bay2', 'pump1'] },
+  { flags: ['washed', 'collected', 'upgraded'], cash: 100, unlocked: ['bay1', 'register', 'washer', 'bay2', 'pump1', 'attendant', 'runner'] },
 ];
 for (const s of states) {
   for (const v of views) {
