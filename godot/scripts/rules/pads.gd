@@ -128,7 +128,7 @@ func _build() -> void:
 	if def.get("buildSeconds", 0.0) > 0.0:
 		_state.pad_paid.erase(def.id)
 		var seconds: float = def.buildSeconds * (1.0 - Perks.here(_state, "buildTime"))
-		_state.building[def.id] = {"endsAt": Time.get_unix_time_from_system() * 1000.0 + seconds * 1000.0, "halved": false}
+		_state.building[def.id] = {"endsAt": WallClock.now_ms() + seconds * 1000.0, "halved": false}
 		_fx.sound("upgrade")
 		_wait_timer = _tuning.revealDelay
 		_on_construction.call(def.id)

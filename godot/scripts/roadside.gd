@@ -130,7 +130,7 @@ func _ready() -> void:
 	_session_start()
 	_note("save: %s%s; %d pads built, cash %s, %.0f s played" % [saves.status, "" if saves.enabled else " (not saving)", state.unlocked.size(), Economy.format_cash(state.cash), state.play_seconds])
 	# Offline earnings since the last save, banked straight away (and saved, so they're never paid twice).
-	_welcome = Offline.collect(state, last_saved, _now_ms())
+	_welcome = Offline.collect(state, last_saved, WallClock.now_ms())
 	if _welcome.cash > 0.0:
 		_note("away %s: the crew made %s" % [Offline.format_away(_welcome.seconds), Economy.format_cash(_welcome.cash)])
 		_save("offline earnings")
@@ -163,7 +163,7 @@ func _notification(what: int) -> void:
 	# now: Android may close a game in the background without another word.
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
 		if saves != null:
-			_away_since = _now_ms()
+			_away_since = WallClock.now_ms()
 			_save("put away")
 		_session_mark("closed")
 		_note("put away")
@@ -171,17 +171,13 @@ func _notification(what: int) -> void:
 		_session_mark("running")
 		_note("back")
 		# A long time away counts as time away (the game stayed open in the background, so nothing else paid it).
-		if _away_since > 0.0 and _now_ms() - _away_since >= Data.tuning.offline.resumeAwaySeconds * 1000.0:
-			var earned := Offline.collect(state, _away_since, _now_ms())
+		if _away_since > 0.0 and WallClock.now_ms() - _away_since >= Data.tuning.offline.resumeAwaySeconds * 1000.0:
+			var earned := Offline.collect(state, _away_since, WallClock.now_ms())
 			if earned.cash > 0.0:
 				_note("away %s: the crew made %s" % [Offline.format_away(earned.seconds), Economy.format_cash(earned.cash)])
 				_save("offline earnings")
 				hud.welcome_back(earned)
 		_away_since = 0.0
-
-
-static func _now_ms() -> float:
-	return floorf(Time.get_unix_time_from_system() * 1000.0)
 
 
 ## Saves now, noting it in the log (with how long it took, and anything that went wrong).

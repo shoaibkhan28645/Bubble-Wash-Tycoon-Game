@@ -201,7 +201,7 @@ func _add_built(id: String, animate: bool) -> void:
 
 ## Buildings whose construction finished (also while the game was closed) open now.
 func _finish_builds() -> void:
-	var now := Time.get_unix_time_from_system() * 1000.0
+	var now := WallClock.now_ms()
 	for id in state.building.keys():
 		if state.building[id].endsAt <= now:
 			state.building.erase(id)

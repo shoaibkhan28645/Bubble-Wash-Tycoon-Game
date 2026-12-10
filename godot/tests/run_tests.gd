@@ -111,7 +111,7 @@ func _saves() -> Array[String]:
 	# (Compared as read: a new game's whole numbers come back from JSON as decimals, the same values.)
 	elif JSON.stringify(JSON.parse_string(SaveFormat.serialize(back.state))) != JSON.stringify(JSON.parse_string(text)):
 		failures.append("saves: read back differently:\n%s\n%s" % [text, SaveFormat.serialize(back.state)])
-	if absf(back.state.saved_at - Time.get_unix_time_from_system() * 1000.0) > 5000.0:
+	if absf(back.state.saved_at - WallClock.now_ms()) > 5000.0:
 		failures.append("saves: saved at %.0f, not now" % back.state.saved_at)
 	# ...and carries on: the same pads standing (none built again), the cash kept, cars still coming and paying.
 	var state := back.state
@@ -136,7 +136,7 @@ func _saves() -> Array[String]:
 	if not measured > 0.0:
 		failures.append("saves: no staff income measured (auto rate %.2f)" % measured)
 	# Offline earnings: half the staff's rate for the time away, at most 20 minutes, only once.
-	var now := Time.get_unix_time_from_system() * 1000.0
+	var now := WallClock.now_ms()
 	var cash := state.cash
 	state.auto_rate = 120.0
 	var earned := Offline.collect(state, now - 10 * 60000.0, now)

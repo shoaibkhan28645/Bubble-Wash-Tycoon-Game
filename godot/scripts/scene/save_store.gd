@@ -71,7 +71,7 @@ func save_now() -> bool:
 	if not enabled:
 		return true
 	var start := Time.get_ticks_usec()
-	state.saved_at = floorf(Time.get_unix_time_from_system() * 1000.0)
+	state.saved_at = WallClock.now_ms()
 	var f := FileAccess.open(_part, FileAccess.WRITE)
 	if f == null:
 		return _failed("open", FileAccess.get_open_error())
