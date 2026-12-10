@@ -4,7 +4,10 @@
 //   npm run godot:golden
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CARS, STAGES, TUNING, UPGRADES, type Point } from '../src/core/config';
+import { CARS, JOBS, STAGES, TUNING, UPGRADES, type Point } from '../src/core/config';
+import { readFileSync } from 'node:fs';
+import { carOfDay } from '../src/systems/daily';
+import { basePay, JobBoard, roundPay, secondsToNext, streakMultiplier, type JobSpot } from '../src/systems/jobs';
 import {
   builtStages,
   formatCash,
@@ -142,6 +145,93 @@ for (const s of states) {
     add('guide_target', [s, plain], pick(guideTarget(state, view)));
     add('help_target', [s, plain], pick(helpTarget(state, view)));
   }
+}
+
+// (src/core/jobs.ts clearOf; that module draws, so it isn't imported here.)
+const clearOf = (p: Point, rects: { minX: number; maxX: number; minZ: number; maxZ: number }[], margin = 0.45): boolean =>
+  rects.every((r) => p.x < r.minX - margin || p.x > r.maxX + margin || p.z < r.minZ - margin || p.z > r.maxZ + margin);
+
+// Rush jobs: the sums, then the board played through on fixed random numbers (a keen hero who walks straight to
+// each job, and one who never does), every event compared.
+for (const amount of [0, 7, 49.4, 50.5, 99, 151, 1534, 12345.6, 987654]) add('round_pay', [amount], roundPay(amount));
+const nexts = [null, { cost: 1000, owed: 0 }, { cost: 1000, owed: 900 }, { cost: 90000, owed: 80000 }];
+for (const next of nexts) {
+  for (const incomePerMinute of [0, 30, 300, 5000]) {
+    add('job_sums', [next, incomePerMinute], {
+      toNext: (() => { const s = secondsToNext({ next, incomePerMinute }); return Number.isFinite(s) ? s : 'inf'; })(),
+      pay: basePay(JOBS.tuning, { next, incomePerMinute }),
+    });
+  }
+}
+for (const n of [0, 1, 2, 3, 4, 5, 9]) add('streak_multiplier', [n], streakMultiplier(JOBS.tuning, n));
+{
+  const layoutJson = JSON.parse(readFileSync('src/data/towns/roadside/layout.json', 'utf8')) as { jobSpots: Record<string, JobSpot[]> };
+  let seed = 12345;
+  const randoms: number[] = [];
+  for (let i = 0; i < 3000; i++) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    randoms.push(seed / 2147483648);
+  }
+  const walk = { minX: -12, maxX: 12, minZ: -22, maxZ: 28 };
+  const solids = [{ minX: -8, maxX: -5.5, minZ: 9, maxZ: 11 }, { minX: 1, maxX: 3, minZ: 13, maxZ: 16 }];
+  const scenarios = [
+    { name: 'keen', keen: true, built: ['bay2', 'soap', 'mart'], income: 300, next: { cost: 1000, owed: 900 }, steps: 3000, done: null, pauseFrom: -1, pauseTo: -1, limits: false },
+    { name: 'idle', keen: false, built: ['bay2', 'soap', 'mart'], income: 300, next: { cost: 1000, owed: 900 }, steps: 6000, done: null, pauseFrom: -1, pauseTo: -1, limits: false },
+    { name: 'golden', keen: true, built: ['bay2', 'soap', 'mart'], income: 2000, next: null, steps: 3000, done: 4, pauseFrom: 400, pauseTo: 600, limits: true },
+    { name: 'far', keen: true, built: ['soap'], income: 20, next: { cost: 90000, owed: 80000 }, steps: 3000, done: null, pauseFrom: -1, pauseTo: -1, limits: true },
+    { name: 'near', keen: true, built: ['bay2', 'soap', 'mart'], income: 3000, next: { cost: 1000, owed: 900 }, steps: 1500, done: null, pauseFrom: -1, pauseTo: -1, limits: false },
+  ];
+  for (const sc of scenarios) {
+    let i = 0;
+    const board = new JobBoard(JOBS.jobs, JOBS.tuning, () => randoms[i++ % randoms.length]!);
+    let hero = { x: 0, z: 0 };
+    const speed = 4;
+    const dt = 0.1;
+    const events: unknown[] = [];
+    let done = 0;
+    for (let step = 0; step < sc.steps; step++) {
+      const ctx = {
+        town: 'carWash' as const,
+        hero,
+        heroSpeed: speed,
+        incomePerMinute: sc.income,
+        next: sc.next,
+        built: (id: string) => sc.built.includes(id),
+        spots: layoutJson.jobSpots,
+        allowed: true,
+        paused: step >= sc.pauseFrom && step < sc.pauseTo,
+        blocked: false,
+        ...(sc.done !== null ? { done: sc.done + done } : {}),
+        ...(sc.limits ? {
+          reachable: (p: Point) => p.x > walk.minX + 0.6 && p.x < walk.maxX - 0.6 && p.z > walk.minZ + 0.6 && p.z < walk.maxZ - 0.6,
+          free: (p: Point) => clearOf(p, solids),
+        } : {}),
+      };
+      for (const e of board.update(dt, ctx)) {
+        const j = e.job;
+        const pt = (p: Point | null) => (p ? [p.x, p.z] : null);
+        if (e.kind === 'done') done++;
+        events.push({
+          step, kind: e.kind, id: j.def.id, pay: j.pay, golden: j.golden, multiplier: j.multiplier, limit: j.limit, left: j.left,
+          from: pt(j.from), to: pt(j.to), items: j.items.map(pt), ...(e.kind === 'picked' ? { at: pt(e.at) } : {}),
+        });
+      }
+      const target = sc.keen ? board.target(hero) : null;
+      if (target) {
+        const d = Math.hypot(target.x - hero.x, target.z - hero.z);
+        const stride = speed * dt;
+        hero = d <= stride ? { x: target.x, z: target.z } : { x: hero.x + ((target.x - hero.x) / d) * stride, z: hero.z + ((target.z - hero.z) / d) * stride };
+      }
+    }
+    add('job_board', [sc, randoms, layoutJson.jobSpots, walk, solids], { events, streak: board.streak, ignored: board.ignored });
+  }
+}
+
+// The Car of the Day, for a run of dates (a hash of the date picks it).
+for (let day = 0; day < 40; day++) {
+  const d = new Date(Date.UTC(2026, 11, 1 + day * 9));
+  const date = d.toISOString().slice(0, 10);
+  add('car_of_day', [date], carOfDay(date).id);
 }
 
 // Saves: reading (with each broken field repaired) and writing back. Only version-17 saves and text that isn't a save:

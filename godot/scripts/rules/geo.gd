@@ -34,3 +34,36 @@ static func heading(d: Vector2) -> float:
 ## The shortest turn from angle `a` to angle `b` (radians), as the web game works it out.
 static func turn(a: float, b: float) -> float:
 	return atan2(sin(b - a), cos(b - a))
+
+
+## Someone standing where something solid was just put down (a parked car) steps out of its way: to the nearest free
+## spot a little way out along its sides (the web game's src/systems/player.ts stepOutOf). Returns where they end up
+## (where they were if not inside it, or nowhere's free).
+static func step_out_of(p: Vector2, radius: float, footprint: Rect2, obstacles: Array[Rect2], bounds: Rect2) -> Vector2:
+	if p.x <= footprint.position.x or p.x >= footprint.end.x or p.y <= footprint.position.y or p.y >= footprint.end.y:
+		return p
+	var gap := radius + 0.1
+	var best := p
+	var best_d := INF
+	var spots: Array[Vector2] = []
+	var x := footprint.position.x - gap
+	while x <= footprint.end.x + gap:
+		spots.append(Vector2(x, footprint.position.y - gap))
+		spots.append(Vector2(x, footprint.end.y + gap))
+		x += 0.25
+	var z := footprint.position.y - gap
+	while z <= footprint.end.y + gap:
+		spots.append(Vector2(footprint.position.x - gap, z))
+		spots.append(Vector2(footprint.end.x + gap, z))
+		z += 0.25
+	for s in spots:
+		var d := s.distance_to(p)
+		if d >= best_d:
+			continue
+		if s.x <= bounds.position.x + radius or s.x >= bounds.end.x - radius or s.y <= bounds.position.y + radius or s.y >= bounds.end.y - radius:
+			continue
+		if obstacles.any(func(r: Rect2) -> bool: return s.distance_to(Vector2(clampf(s.x, r.position.x, r.end.x), clampf(s.y, r.position.y, r.end.y))) < radius):
+			continue
+		best = s
+		best_d = d
+	return best

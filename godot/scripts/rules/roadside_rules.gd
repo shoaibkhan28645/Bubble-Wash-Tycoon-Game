@@ -14,6 +14,14 @@ const CAMERA_MARGIN := 2.5
 const CAMERA_BACK_MARGIN := 6.0
 ## Someone's kept waiting at a station this long (seconds) before the hand points there.
 const WAIT_SECONDS := 6.0
+## Rush jobs: the hero's earnings are measured over this long (seconds) for how far off the next purchase is; the
+## walking grid for a job's time is made again after this long, with this much room; jobs keep this far inside where
+## the hero may walk.
+const JOB_EARN_WINDOW := 90.0
+const JOB_NAV_SECONDS := 20.0
+const JOB_NAV_RADIUS := 0.45
+const JOB_REACH_MARGIN := 0.6
+const DATE_CHECK_SECONDS := 20.0
 ## What the player can't walk through, per building: half width, half depth, and an offset from where it's built.
 const BAY_WALLS := [[0.2, 2.48, -2.0, 0.1], [0.2, 2.48, 2.0, 0.1], [0.22, 0.42, -1.95, 1.55]]
 ## (The web game's src/systems/buildings.ts SOLID.)
@@ -56,6 +64,12 @@ var hero: HeroMotion
 ## What the hero carries (supplies from the shelf).
 var hero_carry: Carrier
 var supplies: Supplies
+## Rush jobs for the hero (one at a time; the scene draws `jobs.active()`).
+var jobs: JobBoard
+## A panel or card is open on screen (the scene says): rush jobs wait meanwhile, countdown and all.
+var panel_open := false
+## The town's story: beats told on cards (the scene shows `story.news`; closing one calls story.close_news()).
+var story: Story
 ## Built pads still to be shown by the scene, in build order: [{"id", "animate"}].
 var built_queue: Array[Dictionary] = []
 ## Where the player may walk, and what the camera may show (margins included).
@@ -69,6 +83,15 @@ var car_rects: Array[Rect2] = []
 var solids: Array[Rect2] = []
 ## The slice is built: every pad it has is bought.
 var slice_done := false
+## Short messages for the scene to pop up ("🌟 Car of the Day: Fire truck!"), oldest first; it clears them.
+var toasts: Array[String] = []
+## The mentor should say what rush jobs are (the very first one offered): the scene shows it and clears this.
+var job_intro := false
+## Rush job pay so far this session.
+var jobs_paid := 0.0
+## What was paid this session, by kind ("hand", "staff", "bonus": the VIP and the Car of the Day, "snack"): the tests
+## compare it with the web game's.
+var takings := {}
 ## Cars paid for so far, washed by the hero and by the staff.
 var paid_by_hand := 0
 var paid_by_staff := 0
@@ -86,6 +109,18 @@ var _waits := {}
 var _build_timer := 0.0
 var _offered_key := ""
 var _slice_only: bool
+## What the hero earned lately, all told (by hand too; job pay left out): [[seconds, amount]], and the cash then.
+var _earned: Array[Vector2] = []
+var _last_cash := 0.0
+## The walking grid a job's time is worked out on, when it was made, and for which walkable area.
+var _job_nav: NavGrid = null
+var _job_nav_at := -INF
+var _job_nav_area := Rect2()
+var _taken: Array[Rect2] = []
+var _taken_ok := false
+## The player's local date (looked at again every 20 s: a new day brings a new Car of the Day).
+var _today := ""
+var _date_timer := 0.0
 
 
 func _init(game_state: GameState, slice_only := true, rand: Callable = randf) -> void:
@@ -105,8 +140,14 @@ func _init(game_state: GameState, slice_only := true, rand: Callable = randf) ->
 		if c == hero_carry:
 			flag("supplied"))
 	Car.rules = RoadRules.new(func() -> Array[Car]: return pool.active, _people, func(p: Vector2) -> String: return Data.road_lane_at(layout, p), func() -> Variant: return hero.position)
+	jobs = JobBoard.new(Data.jobs.jobs, Data.jobs.tuning, rand)
+	_last_cash = state.cash
 	pads = PadSystem.new(layout, Data.tuning.pads, state, fx, _on_built, _on_started, func(id: String) -> bool: return not _slice_only or SLICE_PADS.has(id))
 	upgrades = UpgradeSystem.new(layout, state, fx, _on_upgrade)
+	# Mabel's gift: double-speed washing (the ad boost's) while it lasts.
+	story = Story.new(Data.town_id, Data.story, state, traffic.arrivals, flag, func(seconds: float) -> void:
+		state.boost_seconds = maxf(state.boost_seconds, seconds)
+		save_asked = true)
 	for id in state.unlocked:
 		_add_built(id, false)
 	# Builds the free first bay before the first frame.
@@ -138,6 +179,7 @@ func step(dt: float, move: Vector2) -> void:
 	blocking.append_array(solids)
 	blocking.append_array(_fixed)
 	blocking.append_array(car_rects)
+	blocking.append_array(job_solids())
 	hero.update(dt, move, blocking, walkable)
 	pads.update(dt, hero.position)
 	upgrades.update(hero.position)
@@ -146,10 +188,21 @@ func step(dt: float, move: Vector2) -> void:
 	carriers.append_array(staff.carriers())
 	supplies.update(dt, carriers)
 	hero_carry.update(dt)
+	# Washing a car, or working at a rush job (polishing the VIP car).
 	hero.scrubbing = traffic.update(dt, _work, supplies)
 	if cash.update(hero.position, true):
 		flag("collected")
+	_update_jobs(dt)
+	hero.scrubbing = hero.scrubbing or (jobs.active() != null and jobs.active().working)
 	hint = _guide(dt)
+	state.boost_seconds = maxf(0.0, state.boost_seconds - dt)
+	traffic.boost = Data.ads.speedBoost.multiplier if state.boost_seconds > 0.0 else 1.0
+	story.update(dt)
+	_date_timer -= dt
+	if _date_timer <= 0.0:
+		_date_timer = DATE_CHECK_SECONDS
+		_today = Daily.local_date(WallClock.now_ms())
+	_update_day_car()
 	_build_timer -= dt
 	if _build_timer <= 0.0:
 		_build_timer = 0.5
@@ -164,6 +217,166 @@ func step(dt: float, move: Vector2) -> void:
 	if key != _offered_key:
 		_refit()
 	slice_done = _slice_only and SLICE_PADS.all(func(id: String) -> bool: return state.unlocked.has(id))
+
+
+## The Car of the Day (src/core/meta.ts): once a day, a minute into a session, after the tutorial, a special car that
+## pays ten times the best regular car on the lot.
+func _update_day_car() -> void:
+	var rules: Dictionary = Data.daily.carOfDay
+	if state.daily.get("carOfDayDate", "") == _today or Guide.tutorial_active(state) or clock < rules.afterSeconds:
+		return
+	var day := Daily.car_of_day(_today)
+	var def := day.duplicate()
+	def.id = "day:" + day.id
+	def.unlockedBy = null
+	def.dirt = "muddy"
+	def.basePay = 0
+	def.payMultiplier = rules.payMultiplier
+	def.patience = rules.patience
+	def.special = true
+	if not traffic.arrivals.add_special(def, rules.patience):
+		return
+	state.daily.carOfDayDate = _today
+	toasts.append("🌟 Car of the Day: %s! Pays 10×" % day.name)
+	save_asked = true
+
+
+## What's solid of a rush job now (a parked VIP car), for the hero to walk round.
+func job_solids() -> Array[Rect2]:
+	var job := jobs.active()
+	if job == null:
+		return []
+	var f := JobBoard.footprint(job.def, job.from)
+	return [] if f.size == Vector2.ZERO else [f]
+
+
+## The way round from one place to another, as a job's time allows for (src/core/jobs.ts `path`): a walking grid of
+## the town as it is, made again every 20 s or when the walkable area grows.
+func job_path(from: Vector2, to: Vector2) -> Array[Vector2]:
+	if _job_nav == null or clock - _job_nav_at > JOB_NAV_SECONDS or _job_nav_area != walkable:
+		var solid: Array[Rect2] = []
+		solid.append_array(solids)
+		solid.append_array(_fixed)
+		_job_nav = NavGrid.new(walkable, solid, JOB_NAV_RADIUS)
+		_job_nav_at = clock
+		_job_nav_area = walkable
+	return _job_nav.find_path(from, to)
+
+
+## Rush jobs, one frame (src/core/jobs.ts): what the town tells the board, and paying out what's done.
+func _update_jobs(dt: float) -> void:
+	var rise := state.cash - _last_cash
+	if rise > 0.0:
+		_earned.append(Vector2(clock, rise))
+	_taken_ok = false
+	var w := walkable
+	var ctx := {
+		"town": "carWash",
+		"hero": hero.position,
+		"hero_speed": hero.top_speed(),
+		"income_per_minute": _income_per_minute(),
+		"next": {} if pads.current.is_empty() else {"cost": float(pads.current.cost), "owed": maxf(0.0, pads.owed() - state.cash)},
+		"built": func(id: String) -> bool: return state.unlocked.has(id),
+		"spots": layout.job_spots,
+		"reachable": func(p: Vector2) -> bool:
+			return p.x > w.position.x + JOB_REACH_MARGIN and p.x < w.end.x - JOB_REACH_MARGIN and p.y > w.position.y + JOB_REACH_MARGIN and p.y < w.end.y - JOB_REACH_MARGIN,
+		"done": int(state.counts.get("jobs", 0)),
+		# Not in the tutorial; and everything waits while a panel's open (an upgrade pad's, a card).
+		"allowed": not Guide.tutorial_active(state),
+		"paused": panel_open or upgrades.standing_on != "" or not story.news.is_empty(),
+		"blocked": false,
+		"free": _job_spot_free,
+		"walk": _walk_length,
+	}
+	for e in jobs.update(dt, ctx):
+		var job: JobBoard.Job = e.job
+		var above := Vector3(hero.position.x, 3.2, hero.position.y)
+		match e.kind:
+			"offered":
+				# The Velvet Violet suit gives more time, the Party Hat more pay.
+				var time := Perks.boost_here(state, "rushTime")
+				job.limit *= time
+				job.left *= time
+				job.pay = roundf(job.pay * Perks.boost_here(state, "rushPay"))
+				fx.sound("sparkle")
+				# Something solid put down where the hero stands (a car): they step out of its way.
+				for r in job_solids():
+					var solid: Array[Rect2] = []
+					solid.append_array(solids)
+					solid.append_array(_fixed)
+					hero.position = Geo.step_out_of(hero.position, Data.tuning.player.radius, r, solid, layout.walk)
+				if job.golden:
+					fx.floater("🌟 Golden job! Triple pay", above, "tip")
+				# The first job of all: the mentor says what it's about (the scene shows `job_intro`).
+				if not state.flags.has("jobIntro"):
+					state.flags.append("jobIntro")
+					job_intro = int(state.counts.get("jobs", 0)) == 0
+			"picked":
+				fx.burst("sparkle", Vector3(e.at.x, 0.6, e.at.y), 8, 2.0, 0.3)
+				fx.sound("pick")
+			"reached":
+				fx.sound("pop")
+			"overtime":
+				fx.floater("⏱ Extra time!", above, "star")
+				fx.sound("whoosh")
+			"done":
+				state.cash += e.pay
+				state.counts["jobs"] = int(state.counts.get("jobs", 0)) + 1
+				state.counts["jobStreak"] = maxi(int(state.counts.get("jobStreak", 0)), jobs.streak)
+				var streak_text := "  🔥Streak ×%s" % str(job.multiplier) if jobs.streak > 1 else ""
+				fx.floater("%s Job done! +%s%s" % ["🌟" if job.golden else "⚡", Economy.format_cash(e.pay), streak_text], above, "tip")
+				fx.burst("confetti", Vector3(hero.position.x, 2.2, hero.position.y), 60 if job.golden else 36, 5.0, 1.0)
+				fx.sound("reward")
+				jobs_paid += e.pay
+				save_asked = true
+			"expired":
+				fx.floater("⌛ Job missed", above, "star")
+	# (Job pay is counted in the cash now, so it's never taken for earnings.)
+	_last_cash = state.cash
+
+
+## What the hero's businesses earn a minute, all told: the staff's steady takings (and the other towns'), or what came
+## in lately by hand too, whichever's more (job pay left out).
+func _income_per_minute() -> float:
+	var steady := state.auto_rate + Offline.background_income(state) * 60.0
+	while not _earned.is_empty() and _earned[0].x < clock - JOB_EARN_WINDOW:
+		_earned.pop_front()
+	var sum := 0.0
+	for e in _earned:
+		sum += e.y
+	var measured := sum * 60.0 / maxf(30.0, minf(clock, JOB_EARN_WINDOW))
+	return maxf(steady, measured)
+
+
+## A spot clear of everything solid and every pad (stepping on one to pick something up would buy it), with room.
+func _job_spot_free(p: Vector2) -> bool:
+	if not _taken_ok:
+		_taken_ok = true
+		_taken.clear()
+		_taken.append_array(solids)
+		_taken.append_array(_fixed)
+		var pad_r: float = Data.tuning.pads.radius
+		for id in layout.pads:
+			if not state.unlocked.has(id):
+				var at: Vector2 = layout.pads[id]
+				_taken.append(Geo.rect(at.x - pad_r, at.x + pad_r, at.y - pad_r, at.y + pad_r))
+		var up_r: float = Data.tuning.pads.upgradeRadius
+		for at: Vector2 in layout.upgrade_pads.values():
+			_taken.append(Geo.rect(at.x - up_r, at.x + up_r, at.y - up_r, at.y + up_r))
+	for r in _taken:
+		if not (p.x < r.position.x - 0.45 or p.x > r.end.x + 0.45 or p.y < r.position.y - 0.45 or p.y > r.end.y + 0.45):
+			return false
+	return true
+
+
+## How far it really is to walk from one place to another (round buildings).
+func _walk_length(from: Vector2, to: Vector2) -> float:
+	var length := 0.0
+	var at := from
+	for p in job_path(from, to):
+		length += at.distance_to(p)
+		at = p
+	return length
 
 
 ## Records a one-off milestone ("washed", "collected"...).
@@ -182,6 +395,8 @@ func _work(station: Station) -> Dictionary:
 
 
 func _on_paid(paid: Dictionary) -> void:
+	var kind := "snack" if paid.get("snack", false) else "bonus" if paid.bonus else "staff" if paid.automated else "hand"
+	takings[kind] = takings.get(kind, 0.0) + paid.amount
 	# The town's steady staff takings: what it earns while the hero is away (one-offs left out).
 	if paid.automated and not paid.bonus:
 		income.add(clock, paid.amount)

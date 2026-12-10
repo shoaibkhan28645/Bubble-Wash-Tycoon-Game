@@ -2,8 +2,8 @@ class_name Hud
 extends Control
 ## The interface over the lot: the cash and star counters at the top (src/ui/hud.ts; cash counts up smoothly as it
 ## arrives), a settings button with the picture settings, the frame rate and a "play itself" switch for testing,
-## the trial's end note once the slice is built, and the welcome-back card (src/ui/welcomeBack.ts: what the crew
-## earned while the player was away, already banked).
+## the trial's end note once the slice is built, the welcome-back card (src/ui/welcomeBack.ts: what the crew
+## earned while the player was away, already banked), the town story's cards (src/core/press.ts), and short toasts.
 
 var _state: GameState
 var _look: Look
@@ -39,6 +39,18 @@ var _auto: Button
 var _welcome: PanelContainer
 var _welcome_cash: Label
 var _welcome_away: Label
+## The story card showing (its news item from Story.news, or {}), and what's on it.
+var card_item: Dictionary = {}
+var on_card_closed: Callable = func() -> void: pass
+var _card: PanelContainer
+var _card_shout: Label
+var _card_headline: Label
+var _card_body: Label
+var _card_quote: Label
+var _card_button: Button
+var _toast: Label
+var _toast_seconds := 0.0
+const TOAST_SECONDS := 3.0
 
 
 func _init(state: GameState, look: Look) -> void:
@@ -51,19 +63,25 @@ func _init(state: GameState, look: Look) -> void:
 	_build_settings()
 	_build_end()
 	_build_welcome()
+	_build_card()
+	_build_toast()
 
 
 ## Whether a touch here is on a button (not for the joystick).
 func blocks(at: Vector2) -> bool:
 	if _gear.get_global_rect().grow(8).has_point(at):
 		return true
-	# The welcome-back card takes every tap until it's closed.
-	if _welcome.visible:
+	# The welcome-back card and story cards take every tap until they're closed.
+	if _welcome.visible or _card.visible:
 		return true
 	return _panel.visible and _panel.get_global_rect().has_point(at)
 
 
 func update(dt: float, slice_done: bool) -> void:
+	if _toast_seconds > 0.0:
+		_toast_seconds -= dt
+		_toast.modulate.a = clampf(_toast_seconds / 0.5, 0.0, 1.0)
+		_toast.visible = _toast_seconds > 0.0
 	var cash := _state.cash
 	if cash > _shown_cash + 0.5:
 		_shown_cash += maxf(1.0, (cash - _shown_cash) * minf(1.0, dt * 8.0))
@@ -283,11 +301,92 @@ func _build_welcome() -> void:
 	resized.connect(func() -> void: _welcome.position = (size - _welcome.size) / 2)
 
 
+## A card or panel is open (rush jobs wait meanwhile).
+func panel_open() -> bool:
+	return _welcome.visible or _card.visible or _panel.visible
+
+
+## A story beat's card: `item` from Story.news ({"beat", ...}); `story` the town's story data (who's who).
+func story_card(item: Dictionary, story: Dictionary) -> void:
+	card_item = item
+	var beat: Dictionary = item.beat
+	_card_shout.text = "%s %s" % [beat.get("icon", ""), beat.get("shout", "")]
+	_card_headline.text = beat.get("headline", "")
+	_card_body.text = beat.get("body", "")
+	var who: Variant = story.get(beat.get("speaker", ""), null) if beat.get("speaker", "") in ["mentor", "rival"] else null
+	_card_quote.visible = who != null and beat.has("words")
+	if _card_quote.visible:
+		_card_quote.text = "%s %s: “%s”" % [who.icon, who.name, beat.words]
+	_card_button.text = beat.get("button", "OK")
+	_card.visible = true
+
+
+## No story card (the autopilot closed it, or there's none).
+func hide_card() -> void:
+	card_item = {}
+	_card.visible = false
+
+
+## A short message for a few seconds ("🌟 Car of the Day: Fire truck! Pays 10×").
+func toast(text: String) -> void:
+	_toast.text = text
+	_toast.visible = true
+	_toast.modulate.a = 1.0
+	_toast_seconds = TOAST_SECONDS
+
+
+func _build_card() -> void:
+	var px := UiTheme.PX
+	_card = PanelContainer.new()
+	var box := UiTheme.panel(Color.WHITE, 20, 3, 4)
+	box.set_content_margin_all(16 * px)
+	_card.add_theme_stylebox_override("panel", box)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", int(8 * px))
+	_card_shout = UiTheme.label("", 16, UiTheme.SOFT)
+	column.add_child(_card_shout)
+	_card_headline = UiTheme.label("", 24, UiTheme.NAVY)
+	_card_headline.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_card_headline.custom_minimum_size.x = 280 * px
+	column.add_child(_card_headline)
+	for i in 2:
+		var l := UiTheme.label("", 14 if i == 0 else 13, UiTheme.SOFT if i == 0 else UiTheme.NOTE_DARK, false)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size.x = 280 * px
+		column.add_child(l)
+		if i == 0:
+			_card_body = l
+		else:
+			_card_quote = l
+	_card_button = _button("OK")
+	_card_button.pressed.connect(func() -> void:
+		hide_card()
+		on_card_closed.call())
+	column.add_child(_card_button)
+	_card.add_child(column)
+	_card.visible = false
+	add_child(_card)
+	_card.resized.connect(func() -> void: _card.position = (size - _card.size) / 2)
+	resized.connect(func() -> void: _card.position = (size - _card.size) / 2)
+
+
+func _build_toast() -> void:
+	_toast = UiTheme.label("", 16, Color.WHITE, true, 3.0)
+	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_toast.visible = false
+	add_child(_toast)
+	var place := func() -> void: _toast.position = Vector2((size.x - _toast.size.x) / 2, _safe_top() + 70 * UiTheme.PX)
+	_toast.resized.connect(place)
+	resized.connect(place)
+
+
 ## Shows the panels once (the loading screen covers them), so their first showing doesn't stall a frame.
 func warm(on: bool) -> void:
 	_panel.visible = on
 	_end.visible = on
 	_welcome.visible = on
+	_card.visible = on
+	_toast.visible = on
 
 
 ## The end of the last session's log (and this one's start): what the game noted before it stopped.

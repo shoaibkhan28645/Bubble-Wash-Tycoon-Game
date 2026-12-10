@@ -119,6 +119,7 @@ func _ready() -> void:
 		_autopilot = Autopilot.new(rules) if on else null
 		joystick.reset()
 	hud.on_phone_test = _start_phone_test
+	hud.on_card_closed = func() -> void: rules.story.close_news()
 	add_child(sounds)
 
 	rig = CameraRig.new(camera)
@@ -400,6 +401,7 @@ func _process(delta: float) -> void:
 	_rules_ms += _step_ms
 	_lap("rules")
 	_show_built()
+	_show_story()
 	_lap("built")
 	_take_fx()
 	_lap("fx")
@@ -683,6 +685,25 @@ func _show_cars(dt: float) -> void:
 
 
 ## Shows the buildings the rules have built since last frame: popping in if just bought.
+## The town's story on cards, the rules' toasts, and whether a card or panel is open (rush jobs wait meanwhile).
+func _show_story() -> void:
+	for text in rules.toasts:
+		hud.toast(text)
+	rules.toasts.clear()
+	if rules.job_intro:
+		rules.job_intro = false
+		var mentor: Dictionary = Data.story.mentor
+		hud.toast("%s %s: Someone needs a hand! Follow the glowing ring: quick jobs like this pay extra cash." % [mentor.icon, mentor.name])
+	var news := rules.story.news
+	var front: Dictionary = news[0] if not news.is_empty() else {}
+	if not is_same(front, hud.card_item):
+		if front.is_empty():
+			hud.hide_card()
+		else:
+			hud.story_card(front, Data.story)
+	rules.panel_open = hud.panel_open()
+
+
 func _show_built() -> void:
 	while not rules.built_queue.is_empty():
 		var b: Dictionary = rules.built_queue.pop_front()

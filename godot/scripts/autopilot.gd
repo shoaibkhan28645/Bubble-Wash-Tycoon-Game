@@ -1,7 +1,7 @@
 class_name Autopilot
 extends RefCounted
 ## Plays the car wash the way the web game's play-test bot does (scripts/playthrough.cjs, its `decide` and `steer`):
-## the tutorial's hand first, then the pad on show once it's affordable, a pile worth fetching, a car waiting at a
+## the tutorial's hand first, then a rush job, then the pad on show once it's affordable, a pile worth fetching, a car waiting at a
 ## station nobody works, the cheapest upgrade at most a quarter of the next pad's price, and otherwise it waits on the
 ## next pad. It walks round what's built (a path on the lot's grid) and gives up a while on anything it has gone for
 ## for a minute. Used by the headless tests, and in the game as a debug autopilot (`-- --autopilot`).
@@ -52,6 +52,12 @@ func _decide() -> Dictionary:
 	# The guide's hand first (the tutorial, then whatever's holding the business up).
 	if not r.hint.is_empty() and _ok("hint:" + r.hint.text, now):
 		return {"at": r.hint.at, "why": "hint:" + r.hint.text}
+	# A rush job (a keen player does them all).
+	var job := r.jobs.active()
+	if job != null and _ok("job:" + job.def.id, now):
+		var to: Variant = r.jobs.target(hero)
+		if to != null:
+			return {"at": to, "why": "job:" + job.def.id, "job": job}
 	if has_next and s.cash >= r.pads.owed() and _ok("pad", now):
 		return {"at": r.pads.at, "why": "pad"}
 	# Cash lying in a pile, if it's worth going for now (a good share of the next pad, or enough to buy it).
@@ -65,7 +71,8 @@ func _decide() -> Dictionary:
 	# A car waiting at a station nobody works (wash it, fill it up...): stand beside it.
 	var best := {}
 	for st in r.traffic.all():
-		if st.customer == null or st.customer.state != Car.WAITING or r.staff.rate_for(st) > 0.0 or not _ok("station:" + st.id, now):
+		var waiting: bool = st.serving if st is Mart.Counter else st.customer != null and st.customer.state == Car.WAITING
+		if not waiting or r.staff.rate_for(st) > 0.0 or not _ok("station:" + st.id, now):
 			continue
 		var half := st.zone.size.x / 2.0
 		var off := minf(1.25, half - 0.3)
@@ -105,6 +112,8 @@ func _wanted(row: Dictionary, next_cost: float) -> bool:
 ## The key a choice is given up under (the web bot's; a pile's never matches the one it checks, so piles never are).
 static func _avoid_key(choice: Dictionary) -> String:
 	var why: String = choice.why
+	if choice.has("job"):
+		return "job:" + choice.job.def.id
 	if why.begins_with("hint:") or why.begins_with("station:"):
 		return why
 	if why.begins_with("pad"):
@@ -128,7 +137,8 @@ func move(dt: float) -> Vector2:
 		_choice = choice
 	_on_target += dt
 	# Going for the same thing far too long: give it up a while.
-	var limit := 1e9 if _choice.why.begins_with("wait") else 60.0
+	var job: JobBoard.Job = _choice.get("job")
+	var limit := 90.0 if job != null else 1e9 if _choice.why.begins_with("wait") else 60.0
 	if _on_target > limit:
 		_avoid[_avoid_key(_choice)] = s.play_seconds + 45.0
 		record.gave_up.append(_choice.why)
@@ -136,12 +146,17 @@ func move(dt: float) -> Vector2:
 		_decide_in = 0.0
 		return Vector2.ZERO
 	var target: Vector2 = _choice.at
+	# Somewhere to work or wait (a car to polish): stay there.
+	if job != null and (job.def.pattern == "work" or job.def.pattern == "signal") and hero.distance_to(job.from.at) <= job.def.get("reach", Data.jobs.tuning.reach) * 0.85:
+		if job.def.pattern == "work":
+			return Vector2.ZERO
+		return (job.from.at - hero).normalized() * 0.3
 	# At an upgrade pad: stand on it a moment (the panel opens, the taps buy), then on.
 	if _choice.get("upgrade", "") != "" and hero.distance_to(target) < 0.5:
 		_visited[_choice.upgrade] = s.play_seconds
 		return Vector2.ZERO
 	# Close enough to a spot to stand on (a pad, a pile, a car): stop there.
-	if hero.distance_to(target) < 0.35:
+	if job == null and hero.distance_to(target) < 0.35:
 		return Vector2.ZERO
 	_replan -= dt
 	if _replan <= 0.0 or target.distance_to(_goal) > 0.3:
@@ -161,8 +176,8 @@ func move(dt: float) -> Vector2:
 	var d := next - hero
 	if d.length() < 0.1:
 		return Vector2.ZERO
-	# Full speed, easing off for the last half metre.
-	return d.normalized() * clampf(d.length() / 0.5, 0.3, 1.0)
+	# Full speed, easing off for the last half metre (not on a job: things are picked up in passing).
+	return d.normalized() * (1.0 if job != null else clampf(d.length() / 0.5, 0.3, 1.0))
 
 
 ## Once a second, an open upgrade panel (the hero on its pad): buys what's wanted there, cheapest first, up to 4.
@@ -171,6 +186,10 @@ func _tap(dt: float) -> void:
 	if _tap_in > 0.0:
 		return
 	_tap_in = TAP
+	# A story card: closed (the web bot taps papers and cards before anything else).
+	if not _rules.story.news.is_empty():
+		_rules.story.close_news()
+		return
 	var up := _rules.upgrades
 	for i in TAPS:
 		if up.standing_on == "":

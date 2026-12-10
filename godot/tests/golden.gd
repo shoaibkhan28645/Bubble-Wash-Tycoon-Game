@@ -6,7 +6,7 @@ const FILE := "res://tests/golden/golden.json"
 ## Checks whose answers are places on the ground: Godot keeps a Vector2 in single precision (about 7 digits), the web
 ## game in double, so they agree to a hundred-thousandth of a metre rather than exactly. Money and times are doubles
 ## in both and must match to the last digit.
-const ON_THE_GROUND := ["smooth_route_marked", "guide_target", "help_target"]
+const ON_THE_GROUND := ["smooth_route_marked", "guide_target", "help_target", "job_board"]
 
 var failures: Array[String] = []
 var checked := 0
@@ -155,6 +155,77 @@ func _guide_target(a: Array) -> Variant:
 
 func _help_target(a: Array) -> Variant:
 	return _guide(a, true)
+
+
+func _car_of_day(a: Array) -> Variant:
+	return Daily.car_of_day(a[0]).id
+
+
+func _round_pay(a: Array) -> Variant:
+	return JobBoard.round_pay(a[0])
+
+
+func _job_sums(a: Array) -> Variant:
+	var ctx := {"next": {} if a[0] == null else a[0], "income_per_minute": a[1]}
+	var to_next := JobBoard.seconds_to_next(ctx)
+	return {"toNext": "inf" if is_inf(to_next) else to_next, "pay": JobBoard.base_pay(Data.jobs.tuning, ctx)}
+
+
+func _streak_multiplier(a: Array) -> Variant:
+	return JobBoard.streak_multiplier(Data.jobs.tuning, int(a[0]))
+
+
+## The board played through as the web game's was (the same random numbers, the same hero), every event noted.
+func _job_board(a: Array) -> Variant:
+	var sc: Dictionary = a[0]
+	var randoms: Array = a[1]
+	var spots := {}
+	for name in a[2]:
+		spots[name] = a[2][name].map(func(s: Dictionary) -> Dictionary:
+			return {"at": Vector2(s.x, s.z), "id": s.get("id", ""), "needs": s.get("needs", ""), "face": s.get("face", 0.0)})
+	var walk := Geo.rect(a[3].minX, a[3].maxX, a[3].minZ, a[3].maxZ)
+	var solids: Array = a[4]
+	var drawn := [0]
+	var board := JobBoard.new(Data.jobs.jobs, Data.jobs.tuning, func() -> float:
+		drawn[0] += 1
+		return randoms[(drawn[0] - 1) % randoms.size()])
+	var hero := Vector2.ZERO
+	var speed := 4.0
+	var dt := 0.1
+	var events := []
+	var done := 0
+	var pt := func(p: Variant) -> Variant: return [p.x, p.y] if p is Vector2 else null
+	for step in int(sc.steps):
+		var ctx := {
+			"town": "carWash", "hero": hero, "hero_speed": speed, "income_per_minute": float(sc.income),
+			"next": {} if sc.next == null else sc.next,
+			"built": func(id: String) -> bool: return sc.built.has(id),
+			"spots": spots, "allowed": true, "paused": step >= sc.pauseFrom and step < sc.pauseTo, "blocked": false,
+			"done": int(sc.done) + done if sc.done != null else -1,
+		}
+		if sc.limits:
+			ctx.reachable = func(p: Vector2) -> bool:
+				return p.x > walk.position.x + 0.6 and p.x < walk.end.x - 0.6 and p.y > walk.position.y + 0.6 and p.y < walk.end.y - 0.6
+			ctx.free = func(p: Vector2) -> bool:
+				return solids.all(func(r: Dictionary) -> bool: return p.x < r.minX - 0.45 or p.x > r.maxX + 0.45 or p.y < r.minZ - 0.45 or p.y > r.maxZ + 0.45)
+		for e in board.update(dt, ctx):
+			var j: JobBoard.Job = e.job
+			if e.kind == "done":
+				done += 1
+			var ev := {
+				"step": step, "kind": e.kind, "id": j.def.id, "pay": j.pay, "golden": j.golden, "multiplier": j.multiplier,
+				"limit": j.limit, "left": j.left, "from": pt.call(j.from.at), "to": pt.call(j.to.get("at")),
+				"items": j.items.map(func(i: Dictionary) -> Variant: return pt.call(i.at)),
+			}
+			if e.kind == "picked":
+				ev.at = pt.call(e.at)
+			events.append(ev)
+		var target: Variant = board.target(hero) if sc.keen else null
+		if target != null:
+			var d := hero.distance_to(target)
+			var stride := speed * dt
+			hero = target if d <= stride else hero + (target - hero) / d * stride
+	return {"events": events, "streak": board.streak, "ignored": board.ignored}
 
 
 func _save_parse(a: Array) -> Variant:

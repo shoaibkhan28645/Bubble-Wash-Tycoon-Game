@@ -27,6 +27,8 @@ var piles: Dictionary = {}
 var pads: Dictionary = {}
 var upgrade_pads: Dictionary = {}
 var staff_spots: Dictionary = {}
+## Where rush jobs happen, by name: [{"at": Vector2, "id", "needs", "face"}] (see JobBoard).
+var job_spots: Dictionary = {}
 ## The road and the lanes cars use (see config.ts LocationLayout).
 var road_z := 0.0
 var spawn_x := 0.0
@@ -73,6 +75,10 @@ func _init(d: Dictionary) -> void:
 		var from: Dictionary = d.get(key, {})
 		for id in from:
 			into[id] = Geo.point(from[id])
+	var spot_data: Dictionary = d.get("jobSpots", {})
+	for name in spot_data:
+		job_spots[name] = spot_data[name].map(func(p: Dictionary) -> Dictionary:
+			return {"at": Geo.point(p), "id": p.get("id", ""), "needs": p.get("needs", ""), "face": p.get("face", 0.0)})
 	var area_data: Dictionary = d.get("areas", {})
 	for id in area_data:
 		areas[id] = Geo.rect_of(area_data[id])
