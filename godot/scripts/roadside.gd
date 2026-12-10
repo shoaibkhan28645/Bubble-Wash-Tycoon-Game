@@ -21,7 +21,9 @@ const SIGN_BLUE := Color("#5bbcff")
 @onready var world: WorldEnvironment = $WorldEnvironment
 @onready var ui: CanvasLayer = $UI
 
-var state := GameState.new()
+var state: GameState
+## The save on the phone (user://save.json): read at start, written as the game goes.
+var saves: SaveStore
 var rules: RoadsideRules
 var look: Look
 var rig: CameraRig
@@ -69,6 +71,10 @@ var _test_shown := 0.0
 var _rules_ms := 0.0
 ## The last step's milliseconds.
 var _step_ms := 0.0
+## What the crew earned while the game was closed, shown once the loading screen lifts ({} for nothing).
+var _welcome := {}
+## Wall-clock ms the game was put away (0: it's in front).
+var _away_since := 0.0
 
 
 func _ready() -> void:
@@ -86,6 +92,14 @@ func _ready() -> void:
 	look.light(view, world)
 	_props = (load("res://models/buildings/props.glb") as PackedScene).instantiate()
 
+	# Runs from the command line that play themselves (render checks, the phone test), and `-- --fresh`, play a new
+	# game and save nothing.
+	var args := OS.get_cmdline_user_args()
+	var test_run := args.has("--autopilot") or args.has("--phone-test") or args.has("--fresh")
+	saves = SaveStore.new(not test_run)
+	state = saves.state
+	# When it was last saved: taken now, before the rules start (starting can save).
+	var last_saved := state.saved_at
 	rules = RoadsideRules.new(state)
 	hero = PersonView.new("tycoon", look)
 	add_child(hero)
@@ -114,6 +128,12 @@ func _ready() -> void:
 	rig.set_area(rules.camera_area)
 	rig.snap(rules.hero.position)
 	_session_start()
+	_note("save: %s%s; %d pads built, cash %s, %.0f s played" % [saves.status, "" if saves.enabled else " (not saving)", state.unlocked.size(), Economy.format_cash(state.cash), state.play_seconds])
+	# Offline earnings since the last save, banked straight away (and saved, so they're never paid twice).
+	_welcome = Offline.collect(state, last_saved, _now_ms())
+	if _welcome.cash > 0.0:
+		_note("away %s: the crew made %s" % [Offline.format_away(_welcome.seconds), Economy.format_cash(_welcome.cash)])
+		_save("offline earnings")
 	probe.ask()
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	RenderingServer.viewport_set_measure_render_time(view3d.get_viewport_rid(), true)
@@ -139,13 +159,40 @@ func _notification(what: int) -> void:
 	# Back from the background: nobody's finger is down any more.
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
 		joystick.reset()
-	# Closed or put away on purpose: not a crash (the app may be closed from the background without a word).
+	# Closed or put away on purpose: not a crash (the app may be closed from the background without a word). Saved
+	# now: Android may close a game in the background without another word.
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if saves != null:
+			_away_since = _now_ms()
+			_save("put away")
 		_session_mark("closed")
 		_note("put away")
 	if what == NOTIFICATION_APPLICATION_RESUMED:
 		_session_mark("running")
 		_note("back")
+		# A long time away counts as time away (the game stayed open in the background, so nothing else paid it).
+		if _away_since > 0.0 and _now_ms() - _away_since >= Data.tuning.offline.resumeAwaySeconds * 1000.0:
+			var earned := Offline.collect(state, _away_since, _now_ms())
+			if earned.cash > 0.0:
+				_note("away %s: the crew made %s" % [Offline.format_away(earned.seconds), Economy.format_cash(earned.cash)])
+				_save("offline earnings")
+				hud.welcome_back(earned)
+		_away_since = 0.0
+
+
+static func _now_ms() -> float:
+	return floorf(Time.get_unix_time_from_system() * 1000.0)
+
+
+## Saves now, noting it in the log (with how long it took, and anything that went wrong).
+func _save(why: String) -> void:
+	if not saves.enabled:
+		saves.save_now()
+		return
+	if saves.save_now():
+		_note("saved (%s): %.1f ms" % [why, saves.last_ms])
+	else:
+		_note("SAVE FAILED (%s): %s" % [why, saves.error])
 
 
 ## The first frames draw, once, everything the game will show later (each car model muddy and foamy, the helpers,
@@ -255,6 +302,8 @@ func _warm_frame() -> void:
 	fade.tween_callback(_loading.queue_free)
 	sounds.music("roadside")
 	_note("ready")
+	if not _welcome.is_empty() and _welcome.cash > 0.0:
+		hud.welcome_back(_welcome)
 
 
 ## The camera at the `stop`-th of nine spots over the whole lot (three across, three deep), as it would frame them.
@@ -283,6 +332,8 @@ func _session_start() -> void:
 
 
 func _exit_tree() -> void:
+	if saves != null:
+		_save("closing")
 	_session_mark("closed")
 	probe.finish()
 
@@ -345,6 +396,11 @@ func _process(delta: float) -> void:
 	var start := Time.get_ticks_usec()
 	rules.step(dt, _autopilot.move(dt) if _autopilot != null else joystick.read())
 	_step_ms = (Time.get_ticks_usec() - start) / 1000.0
+	if rules.save_asked:
+		rules.save_asked = false
+		_save("progress")
+	elif saves.due(dt):
+		_save("every 30 s")
 	_rules_ms += _step_ms
 	_lap("rules")
 	_show_built()

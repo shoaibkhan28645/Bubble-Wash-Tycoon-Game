@@ -48,7 +48,7 @@ func _same(a: Variant, b: Variant, tolerance: float) -> bool:
 			if not a.has(k) or not _same(a[k], b[k], tolerance):
 				return false
 		return true
-	return a == b
+	return typeof(a) == typeof(b) and a == b
 
 
 func _stages(ids: Array) -> Array:
@@ -149,3 +149,45 @@ func _guide_target(a: Array) -> Variant:
 
 func _help_target(a: Array) -> Variant:
 	return _guide(a, true)
+
+
+func _save_parse(a: Array) -> Variant:
+	var read := SaveFormat.parse(a[0])
+	return {"status": read.status, "save": JSON.parse_string(SaveFormat.serialize(read.state))}
+
+
+func _offline_earnings(a: Array) -> Variant:
+	return Offline.earnings(a[0], a[1], a[2], Data.tuning.offline, a[3], int(a[4]))
+
+
+func _income_tracker(a: Array) -> Variant:
+	var tracker := Offline.IncomeTracker.new(Data.tuning.offline.incomeWindowSeconds, a[0])
+	var reads := []
+	for step: Array in a[1]:
+		if step.size() == 2:
+			tracker.add(step[0], step[1])
+		else:
+			reads.append(tracker.per_minute(step[0]))
+	return reads
+
+
+## A game state with these towns: {currentTown, town: {unlocked, levels, autoRate}, towns: {id: the same}}.
+func _empire(a: Dictionary) -> GameState:
+	var state := GameState.new()
+	state.current_town = a.currentTown
+	var fields := GameState.new_town()
+	fields.merge(a.town, true)
+	state.set_town_fields(fields)
+	for id: String in a.towns:
+		var town := GameState.new_town()
+		town.merge(a.towns[id], true)
+		state.towns[id] = town
+	return state
+
+
+func _empire_earnings(a: Array) -> Variant:
+	return Offline.empire_earnings(_empire(a[0]), a[1], a[2])
+
+
+func _background_income(a: Array) -> Variant:
+	return Offline.background_income(_empire(a[0]))

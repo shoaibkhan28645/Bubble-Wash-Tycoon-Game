@@ -34,7 +34,8 @@ here with `xvfb-run`). To watch the game play itself and save the screen at set 
 xvfb-run -a godot --path . --rendering-driver opengl3 --resolution 405x720 --fixed-fps 30 -- --autopilot --shots=/tmp/shots:5,30,90
 ```
 
-`-- --density=2.75` draws the 3D picture at the share a 440 dpi phone gets (55%), `-- --profile` adds each slow
+These runs (and `-- --phone-test`, and `-- --fresh`) play a new game and save nothing; a plain run plays the saved
+game. `-- --density=2.75` draws the 3D picture at the share a 440 dpi phone gets (55%), `-- --profile` adds each slow
 frame's parts to the log, and `-- --phone-test` runs the phone test from the start (on a phone: Settings, Phone
 test). It plays itself for 2 minutes, changing one thing every 10 s (hard shadows, no shadows, cars driving every
 frame, no smoothing, one pixel a point, no cars, no people, no words on screen, no sparks, no 3D at all), and logs how
@@ -48,10 +49,25 @@ once, half the cars one frame and half the next, as with the rules at 30 steps a
 views draw them on in between. A car asks the road rules whether to wait, and how far it may drive, every other time
 it drives.
 
+## Saves
+
+The save is `user://save.json` (on a phone, the app's own files), in the web game's format, version 17
+(`scripts/rules/save_format.gd`, from `src/core/migrate.ts`): a save reads the same in both, and a broken field goes
+back to a new game's while the rest are kept. `SaveStore` (`scripts/scene/save_store.gd`) saves every 30 s of play,
+whenever the rules ask (a pad built or begun, a milestone), when the game is put away and when it closes, each time to
+`save.json.part` first and then renamed over the old save, so a save cut off half way leaves the last one whole. A file
+that isn't a save is moved to `save.unreadable.json` and a new game begun; a save from before version 17, or a file
+that won't open, is never written over (the game plays without saving).
+
+Offline earnings (`scripts/rules/offline.gd`, from `src/systems/offline.ts`) are paid at start for the time since the
+last save, and when the game comes back after 2 minutes or more in the background (Android often keeps it open), then
+saved at once so they're never paid twice. The game log notes each save and how long it took.
+
 ## Tests
 
 `npm run godot:test` checks the GDScript rules against the web game's (golden cases written by
-`scripts/godot-golden.ts`) and plays the trial slice with the autopilot.
+`scripts/godot-golden.ts`: the rules, reading and writing saves, offline earnings), plays the trial slice with the
+autopilot, then saves that game, reads it back and plays on (and tries a new, a broken and a too-old save file).
 
 `godot --headless --script res://tests/rules_bench.gd` plays 300 s with the autopilot at 60 frames a second and prints
 the rules' milliseconds a frame (each 30 s, with the cars out), the slowest frame, frames where two cars overlap, angry

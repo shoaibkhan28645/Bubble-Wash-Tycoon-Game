@@ -4,6 +4,8 @@ extends SceneTree
 ##  - golden: the rules' translations give the web game's own answers.
 ##  - slice: the autopilot plays the Roadside slice at a fixed clock; every pad is bought, near the web game's
 ##    target minute, cars get washed by the hero and the washer, and nothing gets stuck.
+##  - saves: the slice's game saved and read back carries on where it was; a new, a broken and a too-old save file
+##    are handled as they should be; offline earnings are paid once.
 
 const DT := 1.0 / 30.0
 ## Minutes the slice may take at most.
@@ -17,16 +19,22 @@ func _init() -> void:
 	print("golden: %d cases, %d failed" % [golden.checked, golden.failures.size()])
 	failures.append_array(golden.failures.slice(0, 20))
 	failures.append_array(_slice())
+	failures.append_array(_saves())
 	for f in failures:
 		printerr("FAIL ", f)
 	print("RESULT %s" % ("PASS" if failures.is_empty() else "FAIL (%d)" % failures.size()))
 	quit(0 if failures.is_empty() else 1)
 
 
+## The slice's game when it's done (the saves test carries it on).
+var _played: GameState
+
+
 func _slice() -> Array[String]:
 	var failures: Array[String] = []
 	seed(7)
 	var state := GameState.new()
+	_played = state
 	var rules := RoadsideRules.new(state)
 	var pilot := Autopilot.new(rules)
 	var built := {}
@@ -79,3 +87,89 @@ func _sum(d: Dictionary) -> float:
 	for v in d.values():
 		s += v
 	return s
+
+
+const TEST_SAVE := "user://tests/save.json"
+
+
+func _saves() -> Array[String]:
+	var failures: Array[String] = []
+	DirAccess.make_dir_recursive_absolute(TEST_SAVE.get_base_dir())
+	for f in [TEST_SAVE, TEST_SAVE + ".part", TEST_SAVE.get_basename() + ".unreadable.json"]:
+		DirAccess.remove_absolute(f)
+	var store := SaveStore.new(true, TEST_SAVE)
+	if store.status != "new" or not store.enabled:
+		failures.append("saves: no file read as %s (saving %s)" % [store.status, store.enabled])
+	# The slice's game, saved and read back: everything as it was.
+	store.state = _played
+	if not store.save_now():
+		failures.append("saves: writing failed: %s" % store.error)
+	var text := FileAccess.get_file_as_string(TEST_SAVE)
+	var back := SaveStore.new(true, TEST_SAVE)
+	if back.status != "loaded":
+		failures.append("saves: the slice's save read as %s" % back.status)
+	# (Compared as read: a new game's whole numbers come back from JSON as decimals, the same values.)
+	elif JSON.stringify(JSON.parse_string(SaveFormat.serialize(back.state))) != JSON.stringify(JSON.parse_string(text)):
+		failures.append("saves: read back differently:\n%s\n%s" % [text, SaveFormat.serialize(back.state)])
+	if absf(back.state.saved_at - Time.get_unix_time_from_system() * 1000.0) > 5000.0:
+		failures.append("saves: saved at %.0f, not now" % back.state.saved_at)
+	# ...and carries on: the same pads standing (none built again), the cash kept, cars still coming and paying.
+	var state := back.state
+	var rules := RoadsideRules.new(state)
+	var shown := rules.built_queue.map(func(b: Dictionary) -> String: return b.id)
+	if shown != _played.unlocked or rules.built_queue.any(func(b: Dictionary) -> bool: return b.animate):
+		failures.append("saves: read back, the pads standing are %s (want %s, none popping in)" % [shown, _played.unlocked])
+	if rules.traffic.bays.size() != 2:
+		failures.append("saves: read back, %d bays work" % rules.traffic.bays.size())
+	var pilot := Autopilot.new(rules)
+	var cash_before := state.cash + _sum(state.piles)
+	var paid := 0
+	for i in int(60.0 / DT):
+		rules.step(DT, pilot.move(DT))
+	paid = rules.paid_by_hand + rules.paid_by_staff
+	if paid == 0 or state.cash + _sum(state.piles) <= cash_before:
+		failures.append("saves: read back, a minute's play paid %d cars, cash %.0f -> %.0f" % [paid, cash_before, state.cash + _sum(state.piles)])
+	if state.unlocked != _played.unlocked:
+		failures.append("saves: read back, pads changed to %s" % [state.unlocked])
+	# The staff's takings were measured, and are saved for offline earnings.
+	var measured := state.auto_rate
+	if not measured > 0.0:
+		failures.append("saves: no staff income measured (auto rate %.2f)" % measured)
+	# Offline earnings: half the staff's rate for the time away, at most 20 minutes, only once.
+	var now := Time.get_unix_time_from_system() * 1000.0
+	var cash := state.cash
+	state.auto_rate = 120.0
+	var earned := Offline.collect(state, now - 10 * 60000.0, now)
+	if earned.cash != 600.0 or state.cash != cash + 600.0:
+		failures.append("saves: 10 minutes away at $120 a minute paid %s (want 600)" % earned.cash)
+	earned = Offline.collect(state, now - 5 * 3600000.0, now)
+	if earned.cash != 1200.0 or earned.seconds != 1200.0:
+		failures.append("saves: 5 hours away paid %s for %s s (want 1200 for 1200 s)" % [earned.cash, earned.seconds])
+	if Offline.collect(state, now + 3600000.0, now).cash != 0.0:
+		failures.append("saves: a clock wound back paid something")
+	# A file that isn't a save: set aside, a new game, saving on.
+	_write(TEST_SAVE, "{\"version\": 17, \"cash\": 5")
+	var broken := SaveStore.new(true, TEST_SAVE)
+	if broken.status != "corrupt" or not broken.enabled or FileAccess.file_exists(TEST_SAVE) or not FileAccess.file_exists(TEST_SAVE.get_basename() + ".unreadable.json"):
+		failures.append("saves: a broken file read as %s (saving %s), not set aside" % [broken.status, broken.enabled])
+	# One too old to read: left as it is, nothing saved over it.
+	_write(TEST_SAVE, "{\"version\": 12, \"cash\": 5000}")
+	var old := SaveStore.new(true, TEST_SAVE)
+	old.state.cash = 1.0
+	old.save_now()
+	if old.status != "failed" or old.enabled or FileAccess.get_file_as_string(TEST_SAVE) != "{\"version\": 12, \"cash\": 5000}":
+		failures.append("saves: a too-old save read as %s (saving %s), or was written over" % [old.status, old.enabled])
+	# A test run saves nothing.
+	DirAccess.remove_absolute(TEST_SAVE)
+	var off := SaveStore.new(false, TEST_SAVE)
+	off.save_now()
+	if FileAccess.file_exists(TEST_SAVE):
+		failures.append("saves: a test run saved")
+	print("saves: the slice's game is %d bytes, read back in place; staff income measured at %.0f a minute" % [text.length(), measured])
+	return failures
+
+
+func _write(path: String, text: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()

@@ -25,6 +25,9 @@ import { comboMultiplier, rollTicket } from '../src/systems/tickets';
 import { smoothRouteMarked } from '../src/systems/vehicles';
 import { guideTarget, helpTarget, type GuideView } from '../src/systems/guide';
 import { newGame } from '../src/core/gameState';
+import { parseSave, serialize } from '../src/core/migrate';
+import { IncomeTracker, offlineEarnings } from '../src/systems/offline';
+import { backgroundIncome, empireOfflineEarnings } from '../src/core/empire';
 
 type Case = { args: unknown[]; expect: unknown };
 const out: Record<string, Case[]> = {};
@@ -126,6 +129,91 @@ for (const s of states) {
     add('guide_target', [s, plain], pick(guideTarget(state, view)));
     add('help_target', [s, plain], pick(helpTarget(state, view)));
   }
+}
+
+// Saves: reading (with each broken field repaired) and writing back. Only version-17 saves and text that isn't a save:
+// the web game brings older saves up to date, the Android game (which started at 17) has none to read.
+const played = {
+  ...newGame(),
+  cash: 1234.5678,
+  gems: 7,
+  unlocked: ['bay1', 'register', 'washer'],
+  levels: { 'bay1.speed': 2, 'washer.speed': 1 },
+  padPaid: { bay2: 40.25 },
+  building: { washer: { endsAt: 1765000000123, halved: true } },
+  piles: { register: 88.5 },
+  stars: 4.236,
+  autoRate: 51.019,
+  supplies: { 'shelf.soap': 0, 'bay1.soap': 3 },
+  flags: ['washed', 'collected'],
+  playSeconds: 754.9,
+  boostSeconds: 12.2,
+  counts: { jobs: 31, combo: 4 },
+  franchiseStars: 2,
+  savedAt: 1765000000000,
+  towns: { willowbrook: { ...newGame(), unlocked: ['coop'], stars: 3.5, plots: { a: 1765000000999 }, goals: { done: ['g1'], claimed: [] } } },
+  daily: { date: '2026-12-09', missions: ['wash', 'collect'], goals: [10, 500], progress: [3, 120], claimed: [false, true], loginDay: 2, loginDate: '2026-12-09', carOfDayDate: '2026-12-08' },
+  contracts: { slots: [{ kind: 'wash', goal: 20, progress: 4, endsAt: 1765000600000, cash: 300, gems: 1 }], doubledDate: '2026-12-09' },
+};
+const broken = `{"version":17,"savedAt":-5,"cash":"lots","gems":12.7,"currentTown":"willowbrook",
+"towns":{"willowbrook":{"unlocked":["ignored"]},"starlight":7,"roadside":{"unlocked":["bay1","bay1",3,"register"],
+"levels":{"bay1.speed":2,"x":1.5,"y":-1,"z":"3"},"stars":9,"autoRate":-1,"padPaid":{"washer":20,"bay2":0,"q":"5"},
+"piles":[1,2],"building":{"washer":{"endsAt":1700000000000,"halved":1},"bad":{"endsAt":"x"},"worse":3},
+"supplies":{"shelf.soap":0,"bay1.soap":2.5,"x":-1},"plots":{"a":12.6,"b":-3,"c":1e400},
+"goals":{"done":["g1",5,"g1"],"claimed":"no"},
+"deliveries":{"orders":[{"id":3,"good":"milk","qty":2.7,"pay":40,"buyer":"cafe","endsAt":5,"van":"van1","loaded":9,"special":"fair","gems":1.5},
+{"id":2.5,"good":"milk","buyer":"cafe"},{"id":7,"good":"eggs","buyer":"x","special":5,"gems":"2","van":4,"qty":0},5],
+"trips":{"van1":{"order":3,"leftAt":1,"backAt":2},"van2":{"order":"3","leftAt":1,"backAt":2},"van3":{"order":4,"leftAt":1}},
+"nextId":2,"refillAt":-1,"buyerDay":"2026-12-09","fairDay":3}}},
+"unlocked":"bay1","levels":null,"staff":["cow","cow",false],"stars":0.5,"autoRate":"x","padPaid":{"bay2":1e400},
+"flags":["washed",null,"collected","washed"],"playSeconds":1e400,
+"daily":{"date":"2026-12-09","missions":["a","b"],"goals":[1,2],"progress":[0,1],"claimed":[true],"loginDay":9.7,"loginDate":"2026-1-1","carOfDayDate":"2026-12-08"},
+"boostSeconds":30.2,"contracts":{"slots":[{"kind":"wash","goal":5,"progress":-1,"endsAt":100,"cash":50,"gems":2.9},7,{"goal":1}],"doubledDate":"x"},
+"counts":{"jobs":4,"combo":2.5,"bad":-1},"franchiseStars":3.9,
+"wardrobe":{"owned":["hat1","hat1",2],"equipped":{"head":"hat1","body":"","feet":3},"hidden":"x","title":5,
+"featured":{"date":"2026-12-09","ids":["a"],"sale":"a"},"ad":{"count":2.6},"seen":"2026-12-09",
+"levels":{"hat1":2,"hat2":1,"hat3":3,"hat4":"3","hat5":2.5},
+"loadouts":[{"name":"A very long loadout name that goes past the limit","items":{"head":"hat1","x":""},"town":"roadside","auto":true},5,{"name":3},{"auto":"yes"},{},{}]}}`;
+const daily = `{"version":17,"daily":{"date":"2026-12-09","missions":["a",4,"b"],"goals":[1,-2],"progress":[0,"x"],"claimed":[true,1],"loginDay":3},"wardrobe":7,"contracts":[]}`;
+const newer = JSON.stringify({ ...JSON.parse(serialize(played)), version: 18, futureField: { x: 1 } });
+for (const text of ['', 'not json', '[1,2]', 'null', '"text"', '{"version":17}', serialize(newGame()), serialize(played), broken, daily, newer]) {
+  const { state, status } = parseSave(text);
+  add('save_parse', [text], { status, save: JSON.parse(serialize(state)) });
+}
+
+// Offline earnings.
+const T0 = 1765000000000;
+for (const rate of [0, -3, 45.5, 600, 9000]) {
+  for (const away of [-60, 0, 30, 59.9, 60, 600, 1200, 5000, 1e6]) {
+    for (const [manager, cap] of [[false, 0], [true, 0], [true, 2], [false, 9]] as const) add('offline_earnings', [rate, T0, T0 + away * 1000, manager, cap], offlineEarnings(rate, T0, T0 + away * 1000, TUNING.offline, manager, cap));
+  }
+}
+add('offline_earnings', [300, 0, T0, false, 0], offlineEarnings(300, 0, T0, TUNING.offline, false, 0));
+// The income tracker: payments at game-clock seconds, read at others ([at, amount] or [at] to read).
+const incomeRuns: [number, number[][]][] = [
+  [0, [[0], [5, 30], [12, 45.25], [12], [300], [599, 10], [600], [601], [1300], [1300, 7], [1400]]],
+  [120.5, [[0], [1], [2, 50], [60], [599.5], [610, 3.3], [1210], [1211]]],
+];
+for (const [fallback, steps] of incomeRuns) {
+  const tracker = new IncomeTracker(TUNING.offline.incomeWindowSeconds, fallback);
+  const reads: number[] = [];
+  for (const step of steps) {
+    if (step.length === 2) tracker.add(step[0]!, step[1]!);
+    else reads.push(tracker.perMinute(step[0]!));
+  }
+  add('income_tracker', [fallback, steps], reads);
+}
+const towny = (unlocked: string[], autoRate: number, levels: Record<string, number> = {}) => ({ ...newGame(), unlocked, autoRate, levels });
+const empires = [
+  { ...newGame(), autoRate: 120.5 },
+  { ...newGame(), autoRate: 9999, unlocked: ['bay1', 'manager'], levels: { 'manager.offlineHours': 1 } },
+  { ...newGame(), autoRate: 300, towns: { willowbrook: towny(['coop'], 2000), starlight: towny(['manager'], 2e7, { 'manager.offlineHours': 3 }) } },
+  { ...newGame(), currentTown: 'willowbrook', autoRate: 0, towns: { roadside: towny(['manager'], 50000) } },
+];
+const plainTowns = (st: (typeof empires)[number]) => ({ currentTown: st.currentTown, town: { unlocked: st.unlocked, levels: st.levels, autoRate: st.autoRate }, towns: Object.fromEntries(Object.entries(st.towns).map(([id, t]) => [id, { unlocked: t.unlocked, levels: t.levels, autoRate: t.autoRate }])) });
+for (const st of empires) {
+  for (const away of [0, 61, 1500, 3000, 99999]) add('empire_earnings', [plainTowns(st), T0, T0 + away * 1000], empireOfflineEarnings(st, T0, T0 + away * 1000));
+  add('background_income', [plainTowns(st)], backgroundIncome(st));
 }
 
 const dir = join('godot', 'tests', 'golden');

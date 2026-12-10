@@ -43,6 +43,15 @@ var slice_done := false
 ## Cars paid for so far, washed by the hero and by the staff.
 var paid_by_hand := 0
 var paid_by_staff := 0
+## Seconds played this session (the game clock: the income tracker's).
+var clock := 0.0
+## The staff's steady takings, measured (state.auto_rate, which offline earnings pay out).
+var income: Offline.IncomeTracker
+## Something worth keeping happened (a pad built or begun, a milestone): the scene saves and clears this.
+var save_asked := false
+var _rate_timer := 0.0
+## Background income from the other towns, not yet a whole dollar.
+var _owed := 0.0
 var _fixed: Array[Rect2]
 var _waits := {}
 var _build_timer := 0.0
@@ -53,6 +62,7 @@ var _slice_only: bool
 func _init(game_state: GameState, slice_only := true, rand: Callable = randf) -> void:
 	state = game_state
 	_slice_only = slice_only
+	income = Offline.IncomeTracker.new(Data.tuning.offline.incomeWindowSeconds, state.auto_rate)
 	layout = Data.layout
 	_fixed = Data.fixed_solids(layout)
 	walkable = layout.walk
@@ -61,7 +71,7 @@ func _init(game_state: GameState, slice_only := true, rand: Callable = randf) ->
 	staff = StaffSystem.new(layout, state)
 	hero = HeroMotion.new(layout.player_start, Data.tuning.player, func() -> float: return Perks.boost_here(state, "walk"))
 	Car.rules = RoadRules.new(func() -> Array[Car]: return pool.active, _people, func(p: Vector2) -> String: return Data.road_lane_at(layout, p), func() -> Variant: return hero.position)
-	pads = PadSystem.new(layout, Data.tuning.pads, state, fx, _on_built, func(_id: String) -> void: _refit(), func(id: String) -> bool: return not _slice_only or SLICE_PADS.has(id))
+	pads = PadSystem.new(layout, Data.tuning.pads, state, fx, _on_built, _on_started, func(id: String) -> bool: return not _slice_only or SLICE_PADS.has(id))
 	for id in state.unlocked:
 		_add_built(id, false)
 	# Builds the free first bay before the first frame.
@@ -82,6 +92,7 @@ func _people() -> Array[Vector2]:
 ## One frame. `move`: the joystick (length 0..1; screen right = +x, screen down = +z).
 func step(dt: float, move: Vector2) -> void:
 	Car.tick += 1
+	clock += dt
 	state.play_seconds += dt
 	car_rects.clear()
 	for car in pool.active:
@@ -102,6 +113,12 @@ func step(dt: float, move: Vector2) -> void:
 	if _build_timer <= 0.0:
 		_build_timer = 0.5
 		_finish_builds()
+	_rate_timer += dt
+	if _rate_timer >= 5.0:
+		_rate_timer = 0.0
+		state.auto_rate = income.per_minute(clock)
+	if not state.towns.is_empty():
+		_earn_in_background(dt)
 	var key := str(pads.footprint()) + ",".join(state.building.keys())
 	if key != _offered_key:
 		_refit()
@@ -112,6 +129,7 @@ func step(dt: float, move: Vector2) -> void:
 func flag(name: String) -> void:
 	if not state.flags.has(name):
 		state.flags.append(name)
+		save_asked = true
 
 
 ## Who is working each station this frame: the player, staff, or both (the faster counts).
@@ -123,6 +141,9 @@ func _work(station: Station) -> Dictionary:
 
 
 func _on_paid(paid: Dictionary) -> void:
+	# The town's steady staff takings: what it earns while the hero is away (one-offs left out).
+	if paid.automated and not paid.bonus:
+		income.add(clock, paid.amount)
 	if paid.automated:
 		paid_by_staff += 1
 	else:
@@ -134,6 +155,22 @@ func _on_paid(paid: Dictionary) -> void:
 func _on_built(id: String) -> void:
 	_add_built(id, true)
 	_refit()
+	save_asked = true
+
+
+## A paid-for pad's building went up (it opens when its timer runs out).
+func _on_started(_id: String) -> void:
+	_refit()
+	save_asked = true
+
+
+## The towns the hero isn't in keep earning while he plays, in whole dollars so the cash counter doesn't twitch.
+func _earn_in_background(dt: float) -> void:
+	_owed += Offline.background_income(state) * dt
+	if _owed >= 1.0:
+		var whole := floorf(_owed)
+		state.cash += whole
+		_owed -= whole
 
 
 func _add_built(id: String, animate: bool) -> void:

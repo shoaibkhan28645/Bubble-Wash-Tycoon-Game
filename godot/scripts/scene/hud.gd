@@ -2,7 +2,8 @@ class_name Hud
 extends Control
 ## The interface over the lot: the cash and star counters at the top (src/ui/hud.ts; cash counts up smoothly as it
 ## arrives), a settings button with the picture settings, the frame rate and a "play itself" switch for testing,
-## and the trial's end note once the slice is built.
+## the trial's end note once the slice is built, and the welcome-back card (src/ui/welcomeBack.ts: what the crew
+## earned while the player was away, already banked).
 
 var _state: GameState
 var _look: Look
@@ -35,6 +36,9 @@ var on_autopilot: Callable = func(_on: bool) -> void: pass
 ## The phone test was asked for (it plays itself while it runs).
 var on_phone_test: Callable = func() -> void: pass
 var _auto: Button
+var _welcome: PanelContainer
+var _welcome_cash: Label
+var _welcome_away: Label
 
 
 func _init(state: GameState, look: Look) -> void:
@@ -46,11 +50,15 @@ func _init(state: GameState, look: Look) -> void:
 	_build_top()
 	_build_settings()
 	_build_end()
+	_build_welcome()
 
 
 ## Whether a touch here is on a button (not for the joystick).
 func blocks(at: Vector2) -> bool:
 	if _gear.get_global_rect().grow(8).has_point(at):
+		return true
+	# The welcome-back card takes every tap until it's closed.
+	if _welcome.visible:
 		return true
 	return _panel.visible and _panel.get_global_rect().has_point(at)
 
@@ -66,7 +74,7 @@ func update(dt: float, slice_done: bool) -> void:
 	# The trial's end note shows for a few seconds once it's built (it would cover the till's cash).
 	if slice_done:
 		_end_seconds += dt
-	_end.visible = slice_done and _end_seconds < END_SECONDS and not _panel.visible
+	_end.visible = slice_done and _end_seconds < END_SECONDS and not _panel.visible and not _welcome.visible
 	_frames += 1
 	_frame_time += dt
 	_seconds += dt
@@ -235,10 +243,51 @@ func _build_end() -> void:
 	resized.connect(func() -> void: _end.position = Vector2((size.x - _end.size.x) / 2, size.y - _end.size.y - 40 * px))
 
 
+## The welcome-back card: `earned` {"cash", "seconds"} (already added to the cash).
+func welcome_back(earned: Dictionary) -> void:
+	_welcome_cash.text = Economy.format_cash(earned.cash)
+	_welcome_away.text = "Your crew made this while you were out · %s" % Offline.format_away(earned.seconds)
+	_welcome.visible = true
+
+
+func _build_welcome() -> void:
+	var px := UiTheme.PX
+	_welcome = PanelContainer.new()
+	var box := UiTheme.panel(Color.WHITE, 20, 3, 4)
+	box.set_content_margin_all(16 * px)
+	_welcome.add_theme_stylebox_override("panel", box)
+	_welcome.set_anchors_preset(Control.PRESET_CENTER)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", int(8 * px))
+	column.add_child(UiTheme.label("Welcome back!", 24, UiTheme.NAVY))
+	var bag := Icons.rect("cash", 72)
+	bag.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	column.add_child(bag)
+	_welcome_cash = UiTheme.label("0", 30, UiTheme.NOTE_DARK)
+	column.add_child(_welcome_cash)
+	_welcome_away = UiTheme.label("", 14, UiTheme.SOFT, false)
+	_welcome_away.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_welcome_away.custom_minimum_size.x = 260 * px
+	column.add_child(_welcome_away)
+	var note := UiTheme.label("Your crew saves up to 20 minutes of earnings while you’re away. The manager’s Offline time upgrade stretches that!", 12, UiTheme.SOFT, false)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size.x = 260 * px
+	column.add_child(note)
+	var grab := _button("Grab it!")
+	grab.pressed.connect(func() -> void: _welcome.visible = false)
+	column.add_child(grab)
+	_welcome.add_child(column)
+	_welcome.visible = false
+	add_child(_welcome)
+	_welcome.resized.connect(func() -> void: _welcome.position = (size - _welcome.size) / 2)
+	resized.connect(func() -> void: _welcome.position = (size - _welcome.size) / 2)
+
+
 ## Shows the panels once (the loading screen covers them), so their first showing doesn't stall a frame.
 func warm(on: bool) -> void:
 	_panel.visible = on
 	_end.visible = on
+	_welcome.visible = on
 
 
 ## The end of the last session's log (and this one's start): what the game noted before it stopped.
