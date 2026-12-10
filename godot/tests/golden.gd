@@ -191,3 +191,7 @@ func _empire_earnings(a: Array) -> Variant:
 
 func _background_income(a: Array) -> Variant:
 	return Offline.background_income(_empire(a[0]))
+
+
+func _upgrade_cost_of(a: Array) -> Variant:
+	return UpgradeSystem.cost_of(a[0], int(a[1]), a[2])

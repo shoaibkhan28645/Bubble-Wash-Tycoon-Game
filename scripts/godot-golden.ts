@@ -18,6 +18,7 @@ import {
   ticketPay,
   tipFor,
   upgradeCost,
+  upgradeScale,
   washSeconds,
   type Outcome,
 } from '../src/systems/economy';
@@ -214,6 +215,14 @@ const plainTowns = (st: (typeof empires)[number]) => ({ currentTown: st.currentT
 for (const st of empires) {
   for (const away of [0, 61, 1500, 3000, 99999]) add('empire_earnings', [plainTowns(st), T0, T0 + away * 1000], empireOfflineEarnings(st, T0, T0 + away * 1000));
   add('background_income', [plainTowns(st)], backgroundIncome(st));
+}
+
+// Upgrade prices by key, in each town (the hero's own follow the town).
+for (const key of ['bay1.speed', 'bay2.queue', 'soap.storage', 'player.carry', 'player.scrub', 'manager.offlineHours', 'runner.staffCarry', 'tunnel.quality', 'carousel.seats']) {
+  const [target, kind] = key.split('.') as [string, string];
+  for (const townId of ['roadside', 'willowbrook', 'starlight']) {
+    for (const level of [0, 1, 5, 9]) add('upgrade_cost_of', [key, level, townId], upgradeCost(UPGRADES.kinds[kind]!, upgradeScale(target, townId), level, UPGRADES.growth));
+  }
 }
 
 const dir = join('godot', 'tests', 'golden');

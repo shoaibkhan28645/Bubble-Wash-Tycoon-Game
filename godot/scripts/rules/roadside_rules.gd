@@ -25,6 +25,7 @@ var pool := CarPool.new()
 var cash: CashSystem
 var traffic: Traffic
 var pads: PadSystem
+var upgrades: UpgradeSystem
 var staff: StaffSystem
 var hero: HeroMotion
 ## Built pads still to be shown by the scene, in build order: [{"id", "animate"}].
@@ -72,6 +73,7 @@ func _init(game_state: GameState, slice_only := true, rand: Callable = randf) ->
 	hero = HeroMotion.new(layout.player_start, Data.tuning.player, func() -> float: return Perks.boost_here(state, "walk"))
 	Car.rules = RoadRules.new(func() -> Array[Car]: return pool.active, _people, func(p: Vector2) -> String: return Data.road_lane_at(layout, p), func() -> Variant: return hero.position)
 	pads = PadSystem.new(layout, Data.tuning.pads, state, fx, _on_built, _on_started, func(id: String) -> bool: return not _slice_only or SLICE_PADS.has(id))
+	upgrades = UpgradeSystem.new(layout, state, fx, _on_upgrade)
 	for id in state.unlocked:
 		_add_built(id, false)
 	# Builds the free first bay before the first frame.
@@ -104,6 +106,7 @@ func step(dt: float, move: Vector2) -> void:
 	blocking.append_array(car_rects)
 	hero.update(dt, move, blocking, walkable)
 	pads.update(dt, hero.position)
+	upgrades.update(hero.position)
 	staff.update(dt, traffic.all(), solids, func(s: Station) -> bool: return Geo.inside(hero.position, s.zone), car_rects)
 	hero.scrubbing = traffic.update(dt, _work)
 	if cash.update(hero.position, true):
@@ -119,7 +122,7 @@ func step(dt: float, move: Vector2) -> void:
 		state.auto_rate = income.per_minute(clock)
 	if not state.towns.is_empty():
 		_earn_in_background(dt)
-	var key := str(pads.footprint()) + ",".join(state.building.keys())
+	var key := _area_key()
 	if key != _offered_key:
 		_refit()
 	slice_done = _slice_only and SLICE_PADS.all(func(id: String) -> bool: return state.unlocked.has(id))
@@ -156,6 +159,17 @@ func _on_built(id: String) -> void:
 	_add_built(id, true)
 	_refit()
 	save_asked = true
+
+
+## An upgrade was bought.
+func _on_upgrade() -> void:
+	flag("upgraded")
+	save_asked = true
+
+
+## What the walkable ground and the camera's area depend on: the pads on offer and being built.
+func _area_key() -> String:
+	return "%s,%d,%s" % [pads.footprint(), upgrades.shown.size(), ",".join(state.building.keys())]
 
 
 ## A paid-for pad's building went up (it opens when its timer runs out).
@@ -234,7 +248,7 @@ func _kept(dt: float) -> Dictionary:
 ## Works out again where the player may walk and the camera may look: everything built or being built, plus the pad
 ## on offer.
 func _refit() -> void:
-	_offered_key = str(pads.footprint()) + ",".join(state.building.keys())
+	_offered_key = _area_key()
 	var area := layout.camera_base
 	for id in state.unlocked:
 		var at: Variant = layout.pads.get(id)
@@ -251,6 +265,8 @@ func _refit() -> void:
 			area = area.merge(v.rect)
 	if not pads.current.is_empty():
 		area = area.merge(pads.footprint())
+	for f in upgrades.footprints():
+		area = area.merge(f)
 	var m := CAMERA_MARGIN
 	camera_area = Geo.rect(area.position.x - m, area.end.x + m, area.position.y - CAMERA_BACK_MARGIN, area.end.y + m)
 	walkable = area.intersection(layout.walk)
