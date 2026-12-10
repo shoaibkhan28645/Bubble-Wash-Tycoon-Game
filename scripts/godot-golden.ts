@@ -6,7 +6,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CARS, JOBS, STAGES, TUNING, UPGRADES, type Point } from '../src/core/config';
 import { readFileSync } from 'node:fs';
-import { carOfDay } from '../src/systems/daily';
+import { addProgress, carOfDay, claimable, claimCalendar, claimMission, daysToGift, pickMissions, rollDay, type MissionKind, type MissionTown } from '../src/systems/daily';
+import { nextGift } from '../src/systems/wardrobe';
 import { perkValue } from '../src/systems/perks';
 import { rankFor, perk as rankPerk, townValue } from '../src/systems/career';
 import { claimContract, countTask, refreshBoard, tasksFor } from '../src/systems/contracts';
@@ -237,6 +238,59 @@ for (let day = 0; day < 40; day++) {
   const d = new Date(Date.UTC(2026, 11, 1 + day * 9));
   const date = d.toISOString().slice(0, 10);
   add('car_of_day', [date], carOfDay(date).id);
+}
+
+// Daily missions: the day's three for a run of dates, for what's built and the kind of town.
+{
+  const builds = [['bay1'], ['bay1', 'register', 'washer', 'bay2'], ['bay1', 'register', 'washer', 'bay2', 'pump1', 'attendant', 'soap', 'mart'], ['bay1', 'register', 'washer', 'bay2', 'pump1', 'mart', 'tunnel', 'garage', 'cart', 'bumper']];
+  for (let day = 0; day < 24; day++) {
+    const date = new Date(Date.UTC(2026, 11, 1 + day * 5)).toISOString().slice(0, 10);
+    const built = builds[day % builds.length]!;
+    const kind: MissionTown = (['carWash', 'carWash', 'park', 'farm', 'airport'] as const)[day % 5]!;
+    add('pick_missions', [date, built, kind], pickMissions(date, built, kind));
+  }
+}
+
+// A few days of play: rolling the day (and travelling away and back), counting, claiming, the calendar.
+{
+  const g = newGame();
+  g.unlocked.push('register', 'washer', 'bay2', 'pump1', 'mart');
+  const log: unknown[] = [];
+  const steps: unknown[] = [];
+  const kinds = ['wash', 'handWash', 'earn', 'tips', 'upgrade', 'snack', 'fuel', 'combo', 'jobs', 'vip'];
+  for (let day = 0; day < 9; day++) {
+    const date = new Date(Date.UTC(2026, 11, 3 + day)).toISOString().slice(0, 10);
+    const town = day === 4 ? 'park' : 'carWash';
+    steps.push(['roll', date, town]);
+    log.push(rollDay(g, date, town as MissionTown));
+    for (let i = 0; i < 30; i++) {
+      const kind = kinds[(day * 7 + i * 3) % kinds.length]!;
+      const amount = kind === 'earn' ? 37 * (i + 1) : 1;
+      steps.push(['add', kind, amount]);
+      log.push(addProgress(g, kind as MissionKind, amount));
+    }
+    for (let i = 0; i < 3; i++) {
+      steps.push(['claim', i]);
+      log.push(claimMission(g, i));
+    }
+    if (day !== 2) {
+      steps.push(['calendar', date]);
+      log.push([daysToGift(g, date), claimCalendar(g, date), claimCalendar(g, date), claimable(g, date)]);
+    }
+  }
+  add('daily_run', [steps], { log, daily: g.daily, gems: g.gems });
+}
+
+// The weekly gift: the cheapest thing not owned yet.
+{
+  const g = newGame();
+  const out: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const gift = nextGift(g);
+    out.push(gift?.id ?? '');
+    if (gift) g.wardrobe.owned.push(gift.id);
+  }
+  add('next_gift', [], out);
 }
 
 // Perks: what's worn (levels, sets, decorations up or put away) and the rank reached, every kind's capped total.

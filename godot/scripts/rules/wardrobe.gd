@@ -112,3 +112,30 @@ static func equip(state: GameState, id: String) -> bool:
 		state.wardrobe.equipped[item.slot] = id
 	Perks.changed()
 	return true
+
+
+## On sale in the shop (not free, not earned).
+static func for_sale(item: Dictionary) -> bool:
+	return item.get("gems", 0) > 0 and not item.get("earn", false)
+
+
+## Next week's gift (the calendar's 7th day): the cheapest thing not owned yet, in shop order; {} when everything's
+## owned.
+static func next_gift(state: GameState) -> Dictionary:
+	var best := {}
+	for item: Dictionary in items.values():
+		if for_sale(item) and not owns(state, item.id) and (best.is_empty() or item.gems < best.gems):
+			best = item
+	return best
+
+
+## Hands over the weekly gift (a decoration goes up; anything worn waits to be put on); returns it, or {}.
+static func claim_gift(state: GameState) -> Dictionary:
+	var gift := next_gift(state)
+	if gift.is_empty():
+		return {}
+	state.wardrobe.owned.append(gift.id)
+	if gift.slot == "decor":
+		equip(state, gift.id)
+	Perks.changed()
+	return gift

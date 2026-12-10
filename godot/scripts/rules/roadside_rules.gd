@@ -144,6 +144,9 @@ var _town_timer := 0.0
 ## Seconds with nothing on screen (no card, panel or offer), and whether the starter pick was offered this session.
 var _calm := 0.0
 var _starter_offered := false
+## Today's calendar gift is offered (once a session, as it opens): the scene shows it, claim_calendar() takes it.
+var calendar_offer := false
+var _calendar_checked := false
 var _earn_timer := 0.0
 var _rank_timer := 0.0
 var _rand: Callable
@@ -244,6 +247,9 @@ func step(dt: float, move: Vector2) -> void:
 	if _date_timer <= 0.0:
 		_date_timer = DATE_CHECK_SECONDS
 		_today = Daily.local_date(WallClock.now_ms())
+		# A new day: fresh missions.
+		if Daily.roll_day(state, _today):
+			save_asked = true
 	_update_day_car()
 	_update_town(dt)
 	_build_timer -= dt
@@ -282,6 +288,10 @@ func _update_town(dt: float) -> void:
 			for pad in Data.pads:
 				if pad.get("afterGoals", false):
 					toasts.append("🏁 Every town goal reached! %s is up for sale" % pad.name)
+	# Today's calendar gift pops up as a session opens (once the welcome-back card is closed), never mid-play.
+	if not _calendar_checked and clock > 2.0 and not panel_open and _today != "":
+		_calendar_checked = true
+		calendar_offer = Daily.calendar_ready(state, _today) and not Guide.tutorial_active(state)
 	_calm = 0.0 if _something_open() or on_board else _calm + dt
 	_earn_timer -= dt
 	if _earn_timer <= 0.0:
@@ -314,7 +324,7 @@ func _update_town(dt: float) -> void:
 
 ## A card, panel or offer is on screen (rush jobs wait meanwhile).
 func _something_open() -> bool:
-	return panel_open or not story.news.is_empty() or not starter_offer.is_empty()
+	return panel_open or not story.news.is_empty() or not starter_offer.is_empty() or calendar_offer
 
 
 ## The player picked their free starter item (one of `starter_offer`).
@@ -323,6 +333,44 @@ func pick_starter(id: String) -> void:
 		fx.sound("reward")
 		save_asked = true
 	starter_offer = []
+
+
+## The player's local date ("" until the first check, a frame in).
+func today() -> String:
+	return _today
+
+
+## Counts something towards today's missions (src/core/meta.ts progress); a toast once one's done, from when the
+## missions button is out (the Mini-Mart).
+func count_mission(kind: String, amount := 1.0) -> void:
+	if Daily.add_progress(state, kind, amount).is_empty() or state.daily.missions.is_empty() or not Guide.side_button_open(state, "missions"):
+		return
+	toasts.append("✅ Mission done! Claim it in 📋")
+	fx.sound("mission")
+
+
+## Claims today's calendar gift (day 7's chest brings the weekly gift from the shop too). Returns the gems.
+func claim_calendar() -> int:
+	calendar_offer = false
+	var calendar: Array = Data.daily.calendar
+	var chest: bool = calendar[int(state.daily.loginDay) % calendar.size()].get("chest", false)
+	var gems := Daily.claim_calendar(state, _today)
+	if gems > 0:
+		fx.sound("reward")
+		var gift := Wardrobe.claim_gift(state) if chest else {}
+		if not gift.is_empty():
+			toasts.append("🎁 Weekly gift: %s!" % gift.name)
+		save_asked = true
+	return gems
+
+
+## Claims a finished daily mission's gems.
+func claim_mission(i: int) -> int:
+	var gems := Daily.claim_mission(state, i)
+	if gems > 0:
+		fx.sound("reward")
+		save_asked = true
+	return gems
 
 
 ## Claims a finished contract on the board (the hero's at it). Returns {"cash", "gems"}.
@@ -436,6 +484,8 @@ func _update_jobs(dt: float) -> void:
 				fx.sound("whoosh")
 			"done":
 				state.cash += e.pay
+				count_mission("earn", e.pay)
+				count_mission("jobs")
 				state.counts["jobs"] = int(state.counts.get("jobs", 0)) + 1
 				state.counts["jobStreak"] = maxi(int(state.counts.get("jobStreak", 0)), jobs.streak)
 				var streak_text := "  🔥Streak ×%s" % str(job.multiplier) if jobs.streak > 1 else ""
@@ -525,6 +575,30 @@ func _on_paid(paid: Dictionary) -> void:
 		if finished:
 			toasts.append("📋 Contract done! Claim it at the contracts board")
 			fx.sound("mission")
+	# Today's missions (src/core/meta.ts onPaid).
+	count_mission("earn", paid.amount)
+	if car == null:
+		if paid.get("snack", false):
+			count_mission("snack")
+	else:
+		if car.served.has("fuel"):
+			count_mission("fuel")
+		if car.served.has("snack"):
+			count_mission("snack")
+		if car.served.size() > 1:
+			count_mission("combo")
+		if car.served.has("wash"):
+			count_mission("wash")
+			if not paid.automated:
+				count_mission("handWash")
+			if paid.tip > 0.0:
+				count_mission("tips")
+			if car.vip:
+				count_mission("vip")
+			if car.def.id == "monster":
+				count_mission("monster")
+			if car.stages.any(func(st: Dictionary) -> bool: return st.id == "detail"):
+				count_mission("detail")
 	var kind := "snack" if paid.get("snack", false) else "bonus" if paid.bonus else "staff" if paid.automated else "hand"
 	takings[kind] = takings.get(kind, 0.0) + paid.amount
 	# The town's steady staff takings: what it earns while the hero is away (one-offs left out).
@@ -547,6 +621,7 @@ func _on_built(id: String) -> void:
 ## An upgrade was bought.
 func _on_upgrade() -> void:
 	flag("upgraded")
+	count_mission("upgrade")
 	save_asked = true
 
 

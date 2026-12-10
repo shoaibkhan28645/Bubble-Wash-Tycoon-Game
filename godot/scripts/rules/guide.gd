@@ -30,6 +30,15 @@ static func first_helper_hired(state: GameState) -> bool:
 	return state.unlocked.has("washer")
 
 
+## Whether a side button is out (src/systems/guide.ts sideButtonOpen): opened by a pad built in any town; the ones
+## that play an ad not in a new player's first minutes.
+static func side_button_open(state: GameState, action: String) -> bool:
+	var after: Variant = Data.tuning.onboarding.sideButtons.get(action)
+	if after != null and not state.unlocked.has(after) and not state.towns.values().any(func(t: Dictionary) -> bool: return (t.get("unlocked", []) as Array).has(after)):
+		return false
+	return action in ["calendar", "missions", "shelf", "shop", "tower", "discard"] or state.play_seconds >= Data.tuning.onboarding.adsAfterSeconds
+
+
 ## The tutorial runs until the fuel attendant is hired.
 static func tutorial_active(state: GameState) -> bool:
 	return not state.unlocked.has(TUTORIAL_ENDS_WITH)

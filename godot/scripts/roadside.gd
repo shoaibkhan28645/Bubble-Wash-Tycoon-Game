@@ -34,6 +34,7 @@ var joystick := Joystick.new()
 var sounds := Sounds.new()
 var particles := Particles.new()
 var pads_view: PadView
+var upgrade_spots: UpgradeSpots
 var cash_view: CashView
 var hero: PersonView
 ## Each helper's drawing, and each car's: Helper -> PersonView; Car -> {"view": CarView, "serial": int}.
@@ -111,6 +112,8 @@ func _ready() -> void:
 	ui.add_child(labels)
 	pads_view = PadView.new(rules.pads, labels)
 	add_child(pads_view)
+	upgrade_spots = UpgradeSpots.new(rules.upgrades, labels)
+	add_child(upgrade_spots)
 	marks = Marks.new(labels, rules)
 	ui.add_child(joystick)
 	hud = Hud.new(state, look)
@@ -124,6 +127,8 @@ func _ready() -> void:
 	hud.on_starter_picked = func(id: String) -> void: rules.pick_starter(id)
 	hud.board_view = func() -> Dictionary: return {"slots": rules.state.contracts.slots, "now": WallClock.now_ms()}
 	hud.on_claim = func(i: int) -> void: rules.claim_contract(i)
+	hud.upgrades.on_buy = func(key: String) -> void: rules.upgrades.buy(key)
+	hud.add_daily(DailyView.new(rules, rules.today, hud._safe_top))
 	add_child(sounds)
 
 	rig = CameraRig.new(camera)
@@ -417,6 +422,8 @@ func _process(delta: float) -> void:
 	_show_cars(dt)
 	_lap("cars")
 	pads_view.update(dt)
+	upgrade_spots.update(dt)
+	_show_upgrades()
 	cash_view.refresh()
 	if particles.visible:
 		particles.step(dt)
@@ -717,6 +724,19 @@ func _show_story() -> void:
 		hud.close_board()
 	_was_on_board = rules.on_board
 	rules.panel_open = hud.panel_open()
+
+
+## The upgrade panel opens on stepping onto an upgrade pad (not again until stepping off and on: ✕ keeps it shut
+## meanwhile), closes on stepping off, and redraws as cash comes in.
+func _show_upgrades() -> void:
+	var up := rules.upgrades
+	var panel := hud.upgrades
+	if up.stepped_on:
+		var id := up.standing_on
+		panel.open(id, UpgradeSystem.TITLES.get(id, id), func() -> Array[Dictionary]: return up.rows(id), func() -> float: return rules.state.cash)
+	elif up.standing_on == "" and panel.open_id != "":
+		panel.close()
+	panel.refresh()
 
 
 func _show_built() -> void:

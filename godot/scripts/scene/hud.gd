@@ -61,6 +61,12 @@ var on_claim: Callable = func(_i: int) -> void: pass
 var _board: PanelContainer
 var _board_list: VBoxContainer
 var _board_seconds := 0.0
+## The upgrade pad's panel (a bottom sheet).
+var upgrades := UpgradePanel.new()
+## The town goals' bar and list.
+var goals: GoalsView
+## The daily gift and missions buttons and pop-ups (the scene adds them: they need the rules).
+var daily: DailyView = null
 const TOAST_SECONDS := 3.0
 
 
@@ -78,6 +84,9 @@ func _init(state: GameState, look: Look) -> void:
 	_build_toast()
 	_build_starter()
 	_build_board()
+	add_child(upgrades)
+	goals = GoalsView.new(state, _safe_top)
+	add_child(goals)
 
 
 ## Whether a touch here is on a button (not for the joystick).
@@ -87,6 +96,10 @@ func blocks(at: Vector2) -> bool:
 	# The welcome-back card, story cards and other pop-ups take every tap until they're closed.
 	if _welcome.visible or _card.visible or _starter.visible or _board.visible:
 		return true
+	if upgrades.visible and upgrades.get_global_rect().has_point(at):
+		return true
+	if goals.blocks(at) or (daily != null and daily.blocks(at)):
+		return true
 	return _panel.visible and _panel.get_global_rect().has_point(at)
 
 
@@ -95,6 +108,9 @@ func update(dt: float, slice_done: bool) -> void:
 		_toast_seconds -= dt
 		_toast.modulate.a = clampf(_toast_seconds / 0.5, 0.0, 1.0)
 		_toast.visible = _toast_seconds > 0.0
+	goals.update(dt)
+	if daily != null:
+		daily.update(dt)
 	# The board's timers tick while it's open.
 	if _board.visible:
 		_board_seconds -= dt
@@ -325,7 +341,7 @@ func _build_welcome() -> void:
 
 ## A card or panel is open (rush jobs wait meanwhile).
 func panel_open() -> bool:
-	return _welcome.visible or _card.visible or _panel.visible or _starter.visible or _board.visible
+	return _welcome.visible or _card.visible or _panel.visible or _starter.visible or _board.visible or upgrades.visible or goals.is_open() or (daily != null and daily.is_open())
 
 
 ## A story beat's card: `item` from Story.news ({"beat", ...}); `story` the town's story data (who's who).
@@ -527,9 +543,17 @@ func _build_toast() -> void:
 	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_toast.visible = false
 	add_child(_toast)
-	var place := func() -> void: _toast.position = Vector2((size.x - _toast.size.x) / 2, _safe_top() + 70 * UiTheme.PX)
+	# Under the cash counter (in portrait, under the goals bar too).
+	var place := func() -> void: _toast.position = Vector2((size.x - _toast.size.x) / 2, _safe_top() + (68.0 if size.x > size.y else 112.0) * UiTheme.PX)
 	_toast.resized.connect(place)
 	resized.connect(place)
+
+
+## Adds the daily buttons and pop-ups, under the other cards.
+func add_daily(view: DailyView) -> void:
+	daily = view
+	add_child(view)
+	move_child(view, goals.get_index())
 
 
 ## Shows the panels once (the loading screen covers them), so their first showing doesn't stall a frame.
@@ -541,6 +565,7 @@ func warm(on: bool) -> void:
 	_toast.visible = on
 	_starter.visible = on
 	_board.visible = on
+	upgrades.visible = on
 
 
 ## The end of the last session's log (and this one's start): what the game noted before it stopped.

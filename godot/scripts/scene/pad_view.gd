@@ -32,17 +32,17 @@ func _init(pads: PadSystem, labels: WorldLabels) -> void:
 	_base_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_base_material.albedo_color = Color("#3a3f4a", 0.25)
 	_base_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_base.mesh = _plane()
+	_base.mesh = plane()
 	_base.material_override = _base_material
 	_base.scale = Vector3(SIZE, 1, SIZE)
 	_base.position.y = TOP - 0.01
 	var fill_material := StandardMaterial3D.new()
 	fill_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fill_material.albedo_color = UiTheme.MINT
-	_fill.mesh = _plane()
+	_fill.mesh = plane()
 	_fill.material_override = fill_material
 	_fill.position.y = TOP - 0.005
-	_outline.mesh = _dashes()
+	_outline.mesh = dashes()
 	_outline.material_override = Kit.flat
 	for m in [_base, _fill, _outline]:
 		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -135,14 +135,14 @@ func _make_card() -> PanelContainer:
 	return card
 
 
-static func _plane() -> PlaneMesh:
+static func plane() -> PlaneMesh:
 	var p := PlaneMesh.new()
 	p.size = Vector2.ONE
 	return p
 
 
 ## The dashed outline: five white dashes a side, reaching down to the ground.
-static func _dashes() -> ArrayMesh:
+static func dashes() -> ArrayMesh:
 	var parts := []
 	var dash := SIZE / (DASHES * 2 - 1)
 	for i in DASHES:

@@ -222,6 +222,39 @@ func _town_goals(a: Array) -> Variant:
 	return {"progress": progress, "fresh": fresh, "stars": state.franchise_stars}
 
 
+func _pick_missions(a: Array) -> Variant:
+	return Daily.pick_missions(a[0], a[1], a[2])
+
+
+## The steps of a few days' play, logging what each returns (as the web case does).
+func _daily_run(a: Array) -> Variant:
+	var state := GameState.new()
+	state.unlocked.append_array(["register", "washer", "bay2", "pump1", "mart"])
+	var log: Array = []
+	for step: Array in a[0]:
+		match step[0]:
+			"roll":
+				log.append(Daily.roll_day(state, step[1], step[2]))
+			"add":
+				log.append(Daily.add_progress(state, step[1], step[2]))
+			"claim":
+				log.append(Daily.claim_mission(state, step[1]))
+			"calendar":
+				log.append([Daily.days_to_gift(state, step[1]), Daily.claim_calendar(state, step[1]), Daily.claim_calendar(state, step[1]), Daily.claimable(state, step[1])])
+	return {"log": log, "daily": state.daily, "gems": state.gems}
+
+
+func _next_gift(_a: Array) -> Variant:
+	var state := GameState.new()
+	var out: Array = []
+	for i in 8:
+		var gift := Wardrobe.next_gift(state)
+		out.append(gift.get("id", ""))
+		if not gift.is_empty():
+			state.wardrobe.owned.append(gift.id)
+	return out
+
+
 func _car_of_day(a: Array) -> Variant:
 	return Daily.car_of_day(a[0]).id
 

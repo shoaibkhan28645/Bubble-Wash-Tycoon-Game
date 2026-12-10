@@ -262,6 +262,24 @@ func _tap(dt: float) -> void:
 	if not _rules.starter_offer.is_empty():
 		_rules.pick_starter(_rules.starter_offer[0])
 		return
+	# Today's calendar gift, offered: claimed.
+	if _rules.calendar_offer:
+		_rules.claim_calendar()
+		return
+	# The missions button with a badge: claims the finished ones.
+	if Guide.side_button_open(_rules.state, "missions"):
+		var claimed := false
+		for i in _rules.state.daily.missions.size():
+			if Daily.mission_ready(_rules.state, i):
+				_rules.claim_mission(i)
+				claimed = true
+		if claimed:
+			return
+	# The goals bar, glowing: claims the reached goals' gems (the web bot taps the bar, then each claim).
+	if TownGoals.summary(_rules.state).ready > 0:
+		for goal: Dictionary in TownGoals.goals():
+			TownGoals.claim_goal(_rules.state, goal.id)
+		return
 	# The contracts board, open: claims what's done (a tap each).
 	if _rules.on_board:
 		for i in TAPS:

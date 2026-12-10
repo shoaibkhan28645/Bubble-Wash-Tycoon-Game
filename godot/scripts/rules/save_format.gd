@@ -175,6 +175,10 @@ static func _goals(value: Variant) -> Dictionary:
 
 
 ## Today's missions are kept only if all their lists line up; otherwise they're picked again.
+## The kinds of town missions are dealt for.
+const MISSION_TOWNS := ["carWash", "farm", "park", "airport"]
+
+
 static func _daily(value: Variant) -> Dictionary:
 	if not value is Dictionary:
 		return GameState.new_daily()
@@ -187,7 +191,7 @@ static func _daily(value: Variant) -> Dictionary:
 	var claimed: Array = value.claimed.map(func(c: Variant) -> bool: return c is bool and c) if value.get("claimed") is Array else []
 	var n := missions.size()
 	var consistent := goals.size() == n and progress.size() == n and claimed.size() == n
-	return {
+	var out := {
 		"date": _day(value.get("date")) if consistent else "",
 		"missions": missions if consistent else [],
 		"goals": goals if consistent else [],
@@ -197,6 +201,22 @@ static func _daily(value: Variant) -> Dictionary:
 		"loginDate": _day(value.get("loginDate")),
 		"carOfDayDate": _day(value.get("carOfDayDate")),
 	}
+	# Which kind of town today's missions are for, and other towns' sets of today kept while away. (The web game's
+	# reader drops both, so a reload away from the car wash files that town's missions under the car wash's and
+	# loses their progress; kept here.)
+	if value.get("town") in MISSION_TOWNS:
+		out.town = value.town
+	if value.get("stash") is Dictionary:
+		var stash := {}
+		for town: Variant in value.stash:
+			var kept: Variant = value.stash[town]
+			if town in MISSION_TOWNS and kept is Dictionary:
+				var set := _daily({"date": kept.get("date"), "missions": kept.get("missions"), "goals": kept.get("goals"), "progress": kept.get("progress"), "claimed": kept.get("claimed")})
+				if set.date != "":
+					stash[town] = {"date": set.date, "missions": set.missions, "goals": set.goals, "progress": set.progress, "claimed": set.claimed}
+		if not stash.is_empty():
+			out.stash = stash
+	return out
 
 
 ## Board slots with readable numbers; anything odd becomes an empty slot that fills straight away.
