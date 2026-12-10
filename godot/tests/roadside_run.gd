@@ -12,7 +12,7 @@ const DT := 1.0 / 30.0
 func _earned(state: GameState) -> float:
 	var total := state.cash
 	for pad in Data.pads:
-		if state.unlocked.has(pad.id):
+		if state.unlocked.has(pad.id) or state.building.has(pad.id):
 			total += pad.cost
 	for id in state.pad_paid:
 		total += state.pad_paid[id]
@@ -33,36 +33,53 @@ func _init() -> void:
 	var rules := RoadsideRules.new(state, false)
 	var pilot := Autopilot.new(rules)
 	var t := 0.0
-	var seen := state.unlocked.size()
+	# Bought: paid for (its building may still be going up), as the web bot counts it.
+	var known := {}
+	for id in state.unlocked:
+		known[id] = true
 	var next_report := 60.0
 	var gaps: Array[float] = []
+	var off := 0
 	var last_earned := 0.0
 	var last_news := {}
+	# TRACE=3.0-4.5: what the autopilot goes for, minute by minute in that span.
+	var trace := OS.get_environment("TRACE").split("-")
+	var last_why := ""
 	var last_takings := {}
 	var last_jobs := 0.0
 	var boosted := false
 	while t < minutes * 60.0 and state.unlocked.size() < Data.pads.size():
 		rules.step(DT, pilot.move(DT))
 		rules.fx.clear()
+		if trace.size() == 2 and t / 60.0 >= float(trace[0]) and t / 60.0 <= float(trace[1]) and pilot._choice.get("why", "") != last_why:
+			last_why = pilot._choice.get("why", "")
+			print("%5.2f min  -> %s  (cash %.0f, piles %s, next %s owes %.0f)" % [t / 60.0, last_why, state.cash, state.piles, rules.pads.current.get("id", "-"), rules.pads.owed() if not rules.pads.current.is_empty() else 0.0])
 		for toast in rules.toasts:
 			print("%5.2f min  %s" % [t / 60.0, toast])
 		rules.toasts.clear()
 		if not rules.story.news.is_empty() and rules.story.news[0] != last_news:
 			last_news = rules.story.news[0]
-			print("%5.2f min  story: %s" % [t / 60.0, last_news.beat.id])
+			print("%5.2f min  story: %s" % [t / 60.0, last_news.beat.get("id", last_news.beat.get("headline", ""))])
 		if state.boost_seconds > 0.0 and not boosted:
 			print("%5.2f min  double speed for %.0f s" % [t / 60.0, state.boost_seconds])
 		boosted = state.boost_seconds > 0.0
 		t += DT
 		WallClock.fake += DT * 1000.0
-		for id in state.unlocked.slice(seen):
+		var bought := []
+		for id in state.unlocked + state.building.keys():
+			if not known.has(id):
+				known[id] = true
+				bought.append(id)
+		for id in bought:
 			var line := "%5.2f min  %-10s" % [t / 60.0, id]
 			if web.has(id):
 				var gap: float = (t / 60.0 - web[id]) / web[id] * 100.0
-				gaps.append(absf(gap))
-				line += "  web bot %5.1f  (%+.0f%%)" % [web[id], gap]
+				# Within 10%, or within the web bot's log's own resolution (a tenth of a minute).
+				var near := absf(gap) <= 10.0 or absf(t / 60.0 - web[id]) <= 0.1
+				gaps.append(0.0 if near else absf(gap))
+				off += 0 if near else 1
+				line += "  web bot %5.2f  (%+.0f%%)%s" % [web[id], gap, "" if near else "  <- off"]
 			print(line)
-		seen = state.unlocked.size()
 		if t >= next_report:
 			next_report += 60.0
 			var earned := _earned(state)
@@ -81,5 +98,5 @@ func _init() -> void:
 	print("gave up on: ", pilot.record.gave_up)
 	gaps.sort()
 	if not gaps.is_empty():
-		print("pads %d of %d; off the web bot by %.0f%% at the median, %.0f%% at worst" % [state.unlocked.size(), Data.pads.size(), gaps[gaps.size() / 2], gaps.back()])
+		print("pads %d of %d; %d of %d within 10%% of the web bot (or 6 s); %.0f%% off at worst" % [state.unlocked.size(), Data.pads.size(), gaps.size() - off, gaps.size(), gaps.back()])
 	quit()

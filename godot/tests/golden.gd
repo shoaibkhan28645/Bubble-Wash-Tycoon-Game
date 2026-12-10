@@ -157,6 +157,71 @@ func _help_target(a: Array) -> Variant:
 	return _guide(a, true)
 
 
+func _perk_values(a: Array) -> Variant:
+	var w: Dictionary = a[0]
+	var state := GameState.new()
+	state.wardrobe.equipped = w.equipped
+	state.wardrobe.owned = w.owned
+	state.wardrobe.hidden = w.hidden
+	state.wardrobe.levels = w.levels
+	state.counts["bestNetWorth"] = w.best
+	var out := {}
+	for kind: String in a[1]:
+		out[kind] = Perks.value(state, kind, "roadside")
+	return out
+
+
+func _rank_for(a: Array) -> Variant:
+	var state := GameState.new()
+	state.counts["bestNetWorth"] = a[0]
+	return {"id": Career.rank_for(a[0]).id, "walk": Career.rank_perk(state, "walk"), "slots": Career.rank_perk(state, "contractSlots")}
+
+
+func _town_value(a: Array) -> Variant:
+	return Career.town_value("roadside", Data.pads, a[0])
+
+
+func _contracts_run(a: Array) -> Variant:
+	var randoms: Array = a[1]
+	var drawn := [0]
+	var rand := func() -> float:
+		drawn[0] += 1
+		return randoms[(drawn[0] - 1) % randoms.size()]
+	var state := GameState.new()
+	state.unlocked.assign(a[0])
+	var t0: float = a[3]
+	var steps := []
+	for op: Array in a[2]:
+		var now: float = t0 + op[1]
+		var result: Variant = null
+		match op[0]:
+			"refresh":
+				result = Contracts.refresh_board(state, now, rand)
+			"task":
+				result = Contracts.count_task(state, op[2], now)
+			_:
+				result = Contracts.claim_contract(state, int(op[2]), now)
+		steps.append({"op": op[0], "result": result, "slots": state.contracts.slots.duplicate(true), "cash": state.cash, "gems": state.gems, "counts": state.counts.duplicate()})
+	return JSON.parse_string(JSON.stringify(steps))
+
+
+func _tasks_for(a: Array) -> Variant:
+	return Contracts.tasks_for(a[0], a[1], a[2])
+
+
+func _town_goals(a: Array) -> Variant:
+	var s: Dictionary = a[0]
+	var state := GameState.new()
+	state.unlocked.assign(s.unlocked)
+	state.building = s.building
+	state.counts = s.counts
+	state.stars = s.stars
+	state.goals = {"done": s.done.duplicate(), "claimed": []}
+	var progress := TownGoals.goals().map(func(g: Dictionary) -> Dictionary: return TownGoals.goal_progress(state, g))
+	var fresh := TownGoals.check_goals(state)
+	return {"progress": progress, "fresh": fresh, "stars": state.franchise_stars}
+
+
 func _car_of_day(a: Array) -> Variant:
 	return Daily.car_of_day(a[0]).id
 

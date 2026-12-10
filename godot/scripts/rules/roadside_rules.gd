@@ -22,6 +22,13 @@ const JOB_NAV_SECONDS := 20.0
 const JOB_NAV_RADIUS := 0.45
 const JOB_REACH_MARGIN := 0.6
 const DATE_CHECK_SECONDS := 20.0
+## The contracts board opens from a spot this far in front of it (a square this big); contract timers and town goals
+## are checked this often, net worth (the rank) this often.
+const BOARD_SPOT_Z := 1.6
+const BOARD_SPOT_RADIUS := 0.9
+const TOWN_CHECK_SECONDS := 0.5
+const RANK_CHECK_SECONDS := 1.0
+const EARN_CHECK_SECONDS := 2.0
 ## What the player can't walk through, per building: half width, half depth, and an offset from where it's built.
 const BAY_WALLS := [[0.2, 2.48, -2.0, 0.1], [0.2, 2.48, 2.0, 0.1], [0.22, 0.42, -1.95, 1.55]]
 ## (The web game's src/systems/buildings.ts SOLID.)
@@ -79,12 +86,24 @@ var camera_area: Rect2
 var hint: Dictionary = {}
 ## Every car's footprint this frame: nobody walks through a car, parked or moving.
 var car_rects: Array[Rect2] = []
+## Drivers out of their cars (the vending machine).
+var drivers: WaitingDrivers
+## How wide a berth a driver on foot gives things (metres).
+const DRIVER_NAV_RADIUS := 0.3
 ## Every building's solid walls.
 var solids: Array[Rect2] = []
 ## The slice is built: every pad it has is bought.
 var slice_done := false
 ## Short messages for the scene to pop up ("🌟 Car of the Day: Fire truck!"), oldest first; it clears them.
 var toasts: Array[String] = []
+## The contracts board's spot (stepping on it opens the board), once it's built, or null; and whether the hero is on it
+## (the scene shows the board; the autopilot claims what's done).
+var board_spot: Variant = null
+var on_board := false
+## The free starter pick on offer (item ids to choose from; the scene shows them, pick_starter() takes one), or [].
+var starter_offer: Array = []
+## Every town goal reached (the land for the next town is up for sale).
+var goals_open := false
 ## The mentor should say what rush jobs are (the very first one offered): the scene shows it and clears this.
 var job_intro := false
 ## Rush job pay so far this session.
@@ -121,6 +140,13 @@ var _taken_ok := false
 ## The player's local date (looked at again every 20 s: a new day brings a new Car of the Day).
 var _today := ""
 var _date_timer := 0.0
+var _town_timer := 0.0
+## Seconds with nothing on screen (no card, panel or offer), and whether the starter pick was offered this session.
+var _calm := 0.0
+var _starter_offered := false
+var _earn_timer := 0.0
+var _rank_timer := 0.0
+var _rand: Callable
 
 
 func _init(game_state: GameState, slice_only := true, rand: Callable = randf) -> void:
@@ -132,6 +158,10 @@ func _init(game_state: GameState, slice_only := true, rand: Callable = randf) ->
 	walkable = layout.walk
 	cash = CashSystem.new(layout, Data.tuning.cash, state, fx)
 	traffic = Traffic.new(pool, layout, state, cash, fx, _on_paid, rand)
+	# Drivers who get out while they wait in line, for a can from the vending machine: they walk round what's built
+	# and round the cars.
+	drivers = WaitingDrivers.new(layout, func(id: String) -> bool: return state.unlocked.has(id), _driver_path, func(at: Vector2) -> void: traffic.till.sell_snack(at), rand)
+	traffic.drivers = drivers
 	staff = StaffSystem.new(layout, state, cash)
 	# Walk upgrades and perks add speed (and some only while carrying).
 	hero = HeroMotion.new(layout.player_start, Data.tuning.player, func() -> float: return Perks.boost_here(state, "walk") * (Perks.boost_here(state, "walkLoaded") if not hero_carry.stack.is_empty() else 1.0))
@@ -140,6 +170,8 @@ func _init(game_state: GameState, slice_only := true, rand: Callable = randf) ->
 		if c == hero_carry:
 			flag("supplied"))
 	Car.rules = RoadRules.new(func() -> Array[Car]: return pool.active, _people, func(p: Vector2) -> String: return Data.road_lane_at(layout, p), func() -> Variant: return hero.position)
+	_rand = rand
+	goals_open = TownGoals.all_done(state)
 	jobs = JobBoard.new(Data.jobs.jobs, Data.jobs.tuning, rand)
 	_last_cash = state.cash
 	pads = PadSystem.new(layout, Data.tuning.pads, state, fx, _on_built, _on_started, func(id: String) -> bool: return not _slice_only or SLICE_PADS.has(id))
@@ -163,7 +195,17 @@ func _people() -> Array[Vector2]:
 	var out: Array[Vector2] = [hero.position]
 	out.append_array(staff.positions())
 	out.append_array(traffic.mart.positions())
+	out.append_array(drivers.positions())
 	return out
+
+
+## A driver's walk to the vending machine and back: round what's built and round the cars.
+func _driver_path(from: Vector2, to: Vector2) -> Array[Vector2]:
+	var solid: Array[Rect2] = []
+	solid.append_array(solids)
+	solid.append_array(_fixed)
+	solid.append_array(car_rects)
+	return NavGrid.new(walkable, solid, DRIVER_NAV_RADIUS).find_path(from, to)
 
 
 ## One frame. `move`: the joystick (length 0..1; screen right = +x, screen down = +z).
@@ -203,6 +245,7 @@ func step(dt: float, move: Vector2) -> void:
 		_date_timer = DATE_CHECK_SECONDS
 		_today = Daily.local_date(WallClock.now_ms())
 	_update_day_car()
+	_update_town(dt)
 	_build_timer -= dt
 	if _build_timer <= 0.0:
 		_build_timer = 0.5
@@ -217,6 +260,78 @@ func step(dt: float, move: Vector2) -> void:
 	if key != _offered_key:
 		_refit()
 	slice_done = _slice_only and SLICE_PADS.all(func(id: String) -> bool: return state.unlocked.has(id))
+
+
+## The town's longer goals (src/core/town.ts): the contracts board and the town goals; and the hero's rank
+## (src/core/hero.ts).
+func _update_town(dt: float) -> void:
+	if board_spot == null and state.unlocked.has("board") and layout.pads.has("board"):
+		board_spot = layout.pads.board + Vector2(0.0, BOARD_SPOT_Z)
+	on_board = board_spot != null and absf(hero.position.x - board_spot.x) < BOARD_SPOT_RADIUS and absf(hero.position.y - board_spot.y) < BOARD_SPOT_RADIUS
+	_town_timer -= dt
+	if _town_timer <= 0.0:
+		_town_timer = TOWN_CHECK_SECONDS
+		if Contracts.refresh_board(state, WallClock.now_ms(), _rand):
+			save_asked = true
+		var reached := TownGoals.check_goals(state)
+		if not reached.is_empty():
+			toasts.append("🏁 Town goal reached! ⭐ +1 · its gems are in 🏁")
+			save_asked = true
+		if not goals_open and TownGoals.all_done(state):
+			goals_open = true
+			for pad in Data.pads:
+				if pad.get("afterGoals", false):
+					toasts.append("🏁 Every town goal reached! %s is up for sale" % pad.name)
+	_calm = 0.0 if _something_open() or on_board else _calm + dt
+	_earn_timer -= dt
+	if _earn_timer <= 0.0:
+		_earn_timer = EARN_CHECK_SECONDS
+		if not _starter_offered and Wardrobe.starter_offer_due(state, Guide.tutorial_active(state), _calm, clock):
+			_starter_offered = true
+			starter_offer = Wardrobe.STARTER_PICKS.duplicate()
+	_rank_timer -= dt
+	if _rank_timer <= 0.0:
+		_rank_timer = RANK_CHECK_SECONDS
+		Career.record_net_worth(state, Career.net_worth(state))
+		var fresh := Career.uncelebrated_ranks(state)
+		if not fresh.is_empty():
+			# A player who was already past several ranks (an old save) gets one card, for the highest.
+			for rank in fresh:
+				flag(Career.rank_flag(rank))
+			var top: Dictionary = fresh.back()
+			var beat := {
+				"shout": "Woohoo!",
+				"icon": top.icon,
+				"headline": "You’re %s %s now!" % ["an" if "aeiou".contains(top.name.substr(0, 1).to_lower()) else "a", top.name],
+				"body": "Everything you own is worth %s. Not bad for a sponge and a bucket!" % Economy.format_cash(top.netWorth),
+				"button": "Let’s go!",
+			}
+			if top.get("perk") != null:
+				beat.body += " New perk! " + top.perk
+			story.news.append({"beat": beat, "close": null})
+			fx.sound("vip")
+
+
+## A card, panel or offer is on screen (rush jobs wait meanwhile).
+func _something_open() -> bool:
+	return panel_open or not story.news.is_empty() or not starter_offer.is_empty()
+
+
+## The player picked their free starter item (one of `starter_offer`).
+func pick_starter(id: String) -> void:
+	if Wardrobe.pick_starter(state, id):
+		fx.sound("reward")
+		save_asked = true
+	starter_offer = []
+
+
+## Claims a finished contract on the board (the hero's at it). Returns {"cash", "gems"}.
+func claim_contract(i: int) -> Dictionary:
+	var reward := Contracts.claim_contract(state, i, WallClock.now_ms())
+	if reward.cash > 0 or reward.gems > 0:
+		fx.sound("reward")
+		save_asked = true
+	return reward
 
 
 ## The Car of the Day (src/core/meta.ts): once a day, a minute into a session, after the tutorial, a special car that
@@ -283,7 +398,7 @@ func _update_jobs(dt: float) -> void:
 		"done": int(state.counts.get("jobs", 0)),
 		# Not in the tutorial; and everything waits while a panel's open (an upgrade pad's, a card).
 		"allowed": not Guide.tutorial_active(state),
-		"paused": panel_open or upgrades.standing_on != "" or not story.news.is_empty(),
+		"paused": _something_open() or upgrades.standing_on != "",
 		"blocked": false,
 		"free": _job_spot_free,
 		"walk": _walk_length,
@@ -395,6 +510,21 @@ func _work(station: Station) -> Dictionary:
 
 
 func _on_paid(paid: Dictionary) -> void:
+	# The town's counts and contracts (src/core/town.ts): vending sales (no car) don't count.
+	var car: Car = paid.car
+	if car != null:
+		var tasks := Contracts.tasks_for(car.def.id, car.served, car.stages)
+		if tasks.has("combo"):
+			state.counts["combo"] = int(state.counts.get("combo", 0)) + 1
+		if tasks.has("wash"):
+			state.counts["carWashes"] = int(state.counts.get("carWashes", 0)) + 1
+		var finished := false
+		for task in tasks:
+			if not Contracts.count_task(state, task, WallClock.now_ms()).is_empty():
+				finished = true
+		if finished:
+			toasts.append("📋 Contract done! Claim it at the contracts board")
+			fx.sound("mission")
 	var kind := "snack" if paid.get("snack", false) else "bonus" if paid.bonus else "staff" if paid.automated else "hand"
 	takings[kind] = takings.get(kind, 0.0) + paid.amount
 	# The town's steady staff takings: what it earns while the hero is away (one-offs left out).
@@ -449,6 +579,8 @@ func _add_built(id: String, animate: bool) -> void:
 			solids.append(Geo.rect(at.x + dx - s[0], at.x + dx + s[0], at.y + dz - s[1], at.y + dz + s[1]))
 	traffic.add_station(id)
 	staff.hire(id)
+	if id == "vending":
+		drivers.ready = true
 	built_queue.append({"id": id, "animate": animate})
 
 

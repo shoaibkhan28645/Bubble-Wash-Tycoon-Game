@@ -6,6 +6,8 @@ extends SceneTree
 ##    target minute, cars get washed by the hero and the washer, and nothing gets stuck.
 ##  - saves: the slice's game saved and read back carries on where it was; a new, a broken and a too-old save file
 ##    are handled as they should be; offline earnings are paid once.
+##  - drivers: drivers waiting in a wash line get out for a can from the vending machine, and are back in time (the
+##    web game's tests/waitingDrivers.test.ts).
 
 const DT := 1.0 / 30.0
 ## Minutes the slice may take at most.
@@ -20,6 +22,7 @@ func _init() -> void:
 	failures.append_array(golden.failures.slice(0, 20))
 	failures.append_array(_slice())
 	failures.append_array(_saves())
+	failures.append_array(_drivers())
 	for f in failures:
 		printerr("FAIL ", f)
 	print("RESULT %s" % ("PASS" if failures.is_empty() else "FAIL (%d)" % failures.size()))
@@ -173,3 +176,88 @@ func _write(path: String, text: String) -> void:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string(text)
 	f.close()
+
+
+## A car of the first kind at (x, z), wanting a wash.
+func _car_at(x: float, z: float) -> Car:
+	var c := Car.new()
+	c.def = Data.cars[0]
+	c.needs = ["wash"]
+	c.position = Vector2(x, z)
+	return c
+
+
+## Bay 1 washing one car, with another waiting in line on the lot: [bay, washing, waiting].
+func _bay_with_line(progress := 0.1) -> Array:
+	var layout := Data.layout
+	var bay := Station.new("bay1", "bay", layout.pads.bay1, layout.sizes.bay, 0.9)
+	var washing := _car_at(bay.at.x, bay.at.y)
+	washing.state = Car.WAITING
+	washing.progress = progress
+	bay.customer = washing
+	var waiting := _car_at(bay.at.x, bay.at.y - layout.queue_gap)
+	waiting.state = Car.QUEUED
+	bay.queue.append(waiting)
+	return [bay, washing, waiting]
+
+
+func _waiting_drivers(built: Array, snacks: Array = []) -> WaitingDrivers:
+	return WaitingDrivers.new(Data.layout, func(id: String) -> bool: return built.has(id), func(_from: Vector2, to: Vector2) -> Array[Vector2]: return [to], func(at: Vector2) -> void: snacks.append(at), func() -> float: return 0.0)
+
+
+func _run_drivers(d: WaitingDrivers, lanes: Array[Station], seconds: float) -> void:
+	var t := 0.0
+	while t < seconds:
+		d.update(0.05, lanes)
+		t += 0.05
+
+
+func _drivers() -> Array[String]:
+	var failures: Array[String] = []
+	var lanes: Array[Station] = []
+	# Out for a can while the bay ahead is busy; the car waits for them.
+	var a := _bay_with_line()
+	var d := _waiting_drivers(["vending"])
+	d.ready = true
+	lanes.assign([a[0]])
+	_run_drivers(d, lanes, 1.0)
+	if not a[2].away:
+		failures.append("drivers: the driver didn't get out while the bay ahead was busy")
+	# Back once the car ahead is nearly done, and in.
+	a[1].progress = 0.9
+	_run_drivers(d, lanes, 8.0)
+	if a[2].away or d.count() != 0:
+		failures.append("drivers: the driver didn't hurry back as the car ahead was nearly done")
+	# A can at the vending machine (sold there), then straight back.
+	var snacks: Array = []
+	a = _bay_with_line()
+	d = _waiting_drivers(["vending"], snacks)
+	d.ready = true
+	lanes.assign([a[0]])
+	_run_drivers(d, lanes, 20.0)
+	if snacks.size() != 1 or snacks[0] != Data.layout.pads.vending or not a[2].snacked or a[2].away:
+		failures.append("drivers: no can sold at the machine, or the driver didn't come back (%s)" % [snacks])
+	# Out of patience, the driver comes straight back.
+	a = _bay_with_line()
+	d = _waiting_drivers(["vending"])
+	d.ready = true
+	lanes.assign([a[0]])
+	_run_drivers(d, lanes, 1.0)
+	a[2].recall = true
+	_run_drivers(d, lanes, 8.0)
+	if a[2].away:
+		failures.append("drivers: a recalled driver didn't come back")
+	# Nobody gets out with nothing built, or while the car is still on the road.
+	a = _bay_with_line()
+	lanes.assign([a[0]])
+	_run_drivers(_waiting_drivers([]), lanes, 5.0)
+	var road := _bay_with_line()
+	road[2].position.y = Data.layout.lot.position.y - 3.0
+	d = _waiting_drivers(["vending"])
+	d.ready = true
+	var road_lanes: Array[Station] = [road[0]]
+	_run_drivers(d, road_lanes, 5.0)
+	if a[2].away or road[2].away:
+		failures.append("drivers: a driver got out with nothing built, or on the road")
+	print("drivers: %s" % ("PASS" if failures.is_empty() else "FAIL"))
+	return failures

@@ -3,11 +3,11 @@ extends RefCounted
 ## Plays the car wash the way the web game's play-test bot does (scripts/playthrough.cjs, its `decide` and `steer`):
 ## the tutorial's hand first, then a rush job, then the pad on show once it's affordable, a pile worth fetching, a car waiting at a
 ## station nobody works, the cheapest upgrade at most a quarter of the next pad's price, and otherwise it waits on the
-## next pad. It walks round what's built (a path on the lot's grid) and gives up a while on anything it has gone for
-## for a minute. Used by the headless tests, and in the game as a debug autopilot (`-- --autopilot`).
+## next pad. It walks round what's built (the rush jobs' walking grid; it slides past cars, and side-steps when
+## stuck) and gives up a while on anything it has gone for for a minute. Used by the headless tests, and in the game as a debug autopilot (`-- --autopilot`).
 
-## Re-plan the way this often (cars move).
-const REPLAN := 0.4
+## Plan the way again this often.
+const REPLAN := 0.6
 ## Choose again this often.
 const DECIDE := 0.25
 ## The web bot taps the screen once a second of play (an open upgrade panel: up to 4 buttons, cheapest first).
@@ -16,8 +16,18 @@ const TAPS := 4
 
 var _rules: RoadsideRules
 var _path: Array[Vector2] = []
-var _goal := Vector2.INF
-var _replan := 0.0
+## Where the way was planned to, and when it's planned again.
+var _plan_to := Vector2.INF
+var _plan_in := 0.0
+## Stuck: seconds not getting anywhere, seconds left of stepping sideways, side-steps in a row (and how far off the
+## target was when they began), seconds left of heading off in a random direction (and which way).
+var _stuck := 0.0
+var _side := 0.0
+var _sides := 0
+var _side_from := INF
+var _escape := 0.0
+var _escape_dir := 0.0
+var _last := Vector2.INF
 ## What it's going for: {"at": Vector2, "why": String, "upgrade": pad id or ""}, or {}.
 var _choice := {}
 var _decide_in := 0.0
@@ -28,8 +38,8 @@ var _avoid := {}
 ## Upgrade pads lately visited: id -> seconds of play.
 var _visited := {}
 var _tap_in := TAP
-## What it did, for the tests' report: {"upgrades": [keys bought], "gave_up": [whys]}.
-var record := {"upgrades": [], "gave_up": []}
+## What it did, for the tests' report: {"upgrades": [keys bought], "gave_up": [whys], "escapes": [whys]}.
+var record := {"upgrades": [], "gave_up": [], "escapes": []}
 
 
 func _init(rules: RoadsideRules) -> void:
@@ -60,6 +70,9 @@ func _decide() -> Dictionary:
 			return {"at": to, "why": "job:" + job.def.id, "job": job}
 	if has_next and s.cash >= r.pads.owed() and _ok("pad", now):
 		return {"at": r.pads.at, "why": "pad"}
+	# A finished contract to claim on the board.
+	if r.board_spot != null and Contracts.ready_count(s) > 0 and _ok("board", now):
+		return {"at": r.board_spot, "why": "contracts"}
 	# Cash lying in a pile, if it's worth going for now (a good share of the next pad, or enough to buy it).
 	var pile := r.cash.fullest_pile()
 	var in_pile: float = s.piles.get(pile.get("id", ""), 0.0)
@@ -120,6 +133,8 @@ static func _avoid_key(choice: Dictionary) -> String:
 		return "pad"
 	if choice.get("upgrade", "") != "":
 		return "up:" + choice.upgrade
+	if why == "contracts":
+		return "board"
 	return "pile" if why == "cash" else why
 
 
@@ -148,6 +163,9 @@ func move(dt: float) -> Vector2:
 	var target: Vector2 = _choice.at
 	# Somewhere to work or wait (a car to polish): stay there.
 	if job != null and (job.def.pattern == "work" or job.def.pattern == "signal") and hero.distance_to(job.from.at) <= job.def.get("reach", Data.jobs.tuning.reach) * 0.85:
+		_stuck = 0.0
+		_side = 0.0
+		_last = hero
 		if job.def.pattern == "work":
 			return Vector2.ZERO
 		return (job.from.at - hero).normalized() * 0.3
@@ -157,27 +175,77 @@ func move(dt: float) -> Vector2:
 		return Vector2.ZERO
 	# Close enough to a spot to stand on (a pad, a pile, a car): stop there.
 	if job == null and hero.distance_to(target) < 0.35:
+		_stuck = 0.0
 		return Vector2.ZERO
-	_replan -= dt
-	if _replan <= 0.0 or target.distance_to(_goal) > 0.3:
-		_replan = REPLAN
-		_goal = target
-		var solid: Array[Rect2] = []
-		solid.append_array(_rules.solids)
-		solid.append_array(Data.fixed_solids(_rules.layout))
-		# Round the cars, but not the one it's going to.
-		for rect in _rules.car_rects:
-			if not rect.grow(0.3).has_point(target):
-				solid.append(rect)
-		_path = NavGrid.new(_rules.walkable, solid, Data.tuning.player.radius).find_path(hero, target)
-	while not _path.is_empty() and hero.distance_to(_path[0]) < 0.25:
+	# The way there, round the buildings (not the cars: it slides past those), planned again now and then.
+	_plan_in -= dt
+	if _plan_in <= 0.0 or _plan_to == Vector2.INF or _plan_to.distance_to(target) > 0.3:
+		_path = _rules.job_path(hero, target)
+		# The spot itself is off the grid (a gap beside a car just the hero's width): walk up to it from whichever
+		# side is open, then straight in, as a player would.
+		if not _path.is_empty() and _path.back().distance_to(target) > 0.8:
+			var best: Array[Vector2] = []
+			var best_length := INF
+			for r: float in [1.2, 1.8, 2.5]:
+				for k in 8:
+					var c := target + Vector2(cos(k * PI / 4.0), sin(k * PI / 4.0)) * r
+					var way := _rules.job_path(hero, c)
+					if way.is_empty() or way.back().distance_to(c) > 0.3:
+						continue
+					var length := 0.0
+					var at := hero
+					for w in way:
+						length += at.distance_to(w)
+						at = w
+					if length < best_length:
+						best = way
+						best_length = length
+				if not best.is_empty():
+					break
+			if not best.is_empty():
+				_path = best
+				_path.append(target)
+		_plan_to = target
+		_plan_in = REPLAN
+	while _path.size() > 1 and _path[0].distance_to(hero) < 0.6:
 		_path.pop_front()
-	var next: Vector2 = _path[0] if not _path.is_empty() else target
-	var d := next - hero
-	if d.length() < 0.1:
-		return Vector2.ZERO
-	# Full speed, easing off for the last half metre (not on a job: things are picked up in passing).
-	return d.normalized() * (1.0 if job != null else clampf(d.length() / 0.5, 0.3, 1.0))
+	var to: Vector2 = _path[0] if not _path.is_empty() else target
+	var d := to.distance_to(hero)
+	var dir := (to - hero) / d if d > 0.0 else Vector2.ZERO
+	# Slow down onto a spot (so as not to overshoot it in a big step).
+	var slow := maxf(0.35, d) if job == null and _path.size() <= 1 and d < 1.0 else 1.0
+	if _last != Vector2.INF and hero.distance_to(_last) < 0.5 * dt:
+		_stuck += dt
+	else:
+		_stuck = maxf(0.0, _stuck - dt)
+	# Wedged somewhere tight (side-stepping hasn't got it closer): off in a random direction a moment.
+	if _escape > 0.0:
+		_escape -= dt
+		_last = hero
+		return Vector2(sin(_escape_dir), cos(_escape_dir))
+	if _stuck > 0.6 and _side == 0.0:
+		_side = 1.0
+		_sides += 1
+		var away := hero.distance_to(_choice.at)
+		if is_inf(_side_from) or away < _side_from - 1.0:
+			_sides = 1
+			_side_from = away
+		if _sides >= 3:
+			_sides = 0
+			_side_from = INF
+			_escape = 1.5
+			_escape_dir = randf() * TAU
+			record.escapes.append(_choice.why)
+	# Stuck: step sideways a moment (round whatever's in the way), then try again.
+	if _side > 0.0:
+		_side -= dt
+		dir = (dir * 0.3 + Vector2(-dir.y, dir.x)).normalized()
+		if _side <= 0.0:
+			_side = 0.0
+			_stuck = 0.0
+			_plan_in = 0.0
+	_last = hero
+	return dir * slow
 
 
 ## Once a second, an open upgrade panel (the hero on its pad): buys what's wanted there, cheapest first, up to 4.
@@ -189,6 +257,22 @@ func _tap(dt: float) -> void:
 	# A story card: closed (the web bot taps papers and cards before anything else).
 	if not _rules.story.news.is_empty():
 		_rules.story.close_news()
+		return
+	# The starter pick: the first one (the web bot taps the first free button).
+	if not _rules.starter_offer.is_empty():
+		_rules.pick_starter(_rules.starter_offer[0])
+		return
+	# The contracts board, open: claims what's done (a tap each).
+	if _rules.on_board:
+		for i in TAPS:
+			var done := -1
+			for j in _rules.state.contracts.slots.size():
+				if Contracts.contract_done(_rules.state.contracts.slots[j]):
+					done = j
+					break
+			if done < 0:
+				break
+			_rules.claim_contract(done)
 		return
 	var up := _rules.upgrades
 	for i in TAPS:

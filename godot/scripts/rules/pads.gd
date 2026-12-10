@@ -60,7 +60,8 @@ func paid_share() -> float:
 func _next_pad() -> Variant:
 	for pad in Data.pads:
 		if not _state.unlocked.has(pad.id) and not _state.building.has(pad.id) and _layout.pads.has(pad.id):
-			if pad.get("afterGoals", false) or not _offer.call(pad.id):
+			# The land for the next town is for sale once every town goal is reached.
+			if (pad.get("afterGoals", false) and not TownGoals.all_done(_state)) or not _offer.call(pad.id):
 				return null
 			return pad
 	return null

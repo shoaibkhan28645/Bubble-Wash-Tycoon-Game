@@ -50,6 +50,17 @@ var _card_quote: Label
 var _card_button: Button
 var _toast: Label
 var _toast_seconds := 0.0
+## The free starter pick (one of three items): `on_starter_picked(id)` runs on a tap.
+var on_starter_picked: Callable = func(_id: String) -> void: pass
+var starter_offer: Array = []
+var _starter: PanelContainer
+var _starter_buttons: VBoxContainer
+## The contracts board's pop-up: its slots, from `board_view()` {"slots", "now"}; `on_claim(i)` claims one.
+var board_view: Callable = func() -> Dictionary: return {"slots": [], "now": 0.0}
+var on_claim: Callable = func(_i: int) -> void: pass
+var _board: PanelContainer
+var _board_list: VBoxContainer
+var _board_seconds := 0.0
 const TOAST_SECONDS := 3.0
 
 
@@ -65,14 +76,16 @@ func _init(state: GameState, look: Look) -> void:
 	_build_welcome()
 	_build_card()
 	_build_toast()
+	_build_starter()
+	_build_board()
 
 
 ## Whether a touch here is on a button (not for the joystick).
 func blocks(at: Vector2) -> bool:
 	if _gear.get_global_rect().grow(8).has_point(at):
 		return true
-	# The welcome-back card and story cards take every tap until they're closed.
-	if _welcome.visible or _card.visible:
+	# The welcome-back card, story cards and other pop-ups take every tap until they're closed.
+	if _welcome.visible or _card.visible or _starter.visible or _board.visible:
 		return true
 	return _panel.visible and _panel.get_global_rect().has_point(at)
 
@@ -82,6 +95,11 @@ func update(dt: float, slice_done: bool) -> void:
 		_toast_seconds -= dt
 		_toast.modulate.a = clampf(_toast_seconds / 0.5, 0.0, 1.0)
 		_toast.visible = _toast_seconds > 0.0
+	# The board's timers tick while it's open.
+	if _board.visible:
+		_board_seconds -= dt
+		if _board_seconds <= 0.0:
+			_fill_board()
 	var cash := _state.cash
 	if cash > _shown_cash + 0.5:
 		_shown_cash += maxf(1.0, (cash - _shown_cash) * minf(1.0, dt * 8.0))
@@ -238,6 +256,10 @@ func _button(text: String) -> Button:
 	b.add_theme_stylebox_override("hover", normal)
 	b.add_theme_stylebox_override("focus", normal)
 	b.add_theme_stylebox_override("pressed", pressed)
+	var off := UiTheme.panel(Color("#e6ebef"), 14, 2, 1, Color("#9aa9b4"))
+	off.set_content_margin_all(9 * px)
+	b.add_theme_stylebox_override("disabled", off)
+	b.add_theme_color_override("font_disabled_color", Color("#8a99a5"))
 	b.custom_minimum_size.x = 260 * px
 	return b
 
@@ -303,7 +325,7 @@ func _build_welcome() -> void:
 
 ## A card or panel is open (rush jobs wait meanwhile).
 func panel_open() -> bool:
-	return _welcome.visible or _card.visible or _panel.visible
+	return _welcome.visible or _card.visible or _panel.visible or _starter.visible or _board.visible
 
 
 ## A story beat's card: `item` from Story.news ({"beat", ...}); `story` the town's story data (who's who).
@@ -370,6 +392,136 @@ func _build_card() -> void:
 	resized.connect(func() -> void: _card.position = (size - _card.size) / 2)
 
 
+## A pop-up in the middle of the screen: an icon and a title over `column` (the caller fills it).
+func _dialog(icon: String, title: String, body: String) -> Array:
+	var px := UiTheme.PX
+	var dialog := PanelContainer.new()
+	var box := UiTheme.panel(Color.WHITE, 20, 3, 4)
+	box.set_content_margin_all(16 * px)
+	dialog.add_theme_stylebox_override("panel", box)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", int(8 * px))
+	column.add_child(UiTheme.label("%s %s" % [icon, title], 22, UiTheme.NAVY))
+	var words := UiTheme.label(body, 14, UiTheme.SOFT, false)
+	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	words.custom_minimum_size.x = 290 * px
+	column.add_child(words)
+	dialog.add_child(column)
+	dialog.visible = false
+	add_child(dialog)
+	var place := func() -> void: dialog.position = (size - dialog.size) / 2
+	dialog.resized.connect(place)
+	resized.connect(place)
+	return [dialog, column]
+
+
+## Offers the free starter pick: `offer` the items' ids.
+func starter_card(offer: Array) -> void:
+	starter_offer = offer
+	for child in _starter_buttons.get_children():
+		child.queue_free()
+	for id: String in offer:
+		var item: Dictionary = Wardrobe.items.get(id, {})
+		if item.is_empty():
+			continue
+		var icon: String = item.get("icon", "🎁") if item.slot in ["hat", "trail"] else "👔"
+		var perk := (" · " + Words.perk_short(item.perk)) if item.has("perk") else ""
+		var b := _button("%s %s%s" % [icon, item.name, perk])
+		b.pressed.connect(func() -> void:
+			_starter.visible = false
+			starter_offer = []
+			on_starter_picked.call(id))
+		_starter_buttons.add_child(b)
+	_starter.visible = true
+
+
+## No starter pick on screen (it was picked, here or by the autopilot).
+func hide_starter() -> void:
+	starter_offer = []
+	_starter.visible = false
+
+
+func _build_starter() -> void:
+	var parts := _dialog("🎁", "Pick a free starter item!", "Everything you wear has a perk. Pick one to start; you can swap it any time in the Bubble Shop.")
+	_starter = parts[0]
+	_starter_buttons = VBoxContainer.new()
+	_starter_buttons.add_theme_constant_override("separation", int(6 * UiTheme.PX))
+	(parts[1] as VBoxContainer).add_child(_starter_buttons)
+
+
+## Opens the contracts board (the hero stepped onto its spot); it keeps its timers ticking while open.
+func open_board() -> void:
+	_fill_board()
+	_board.visible = true
+
+
+func close_board() -> void:
+	_board.visible = false
+
+
+func board_open() -> bool:
+	return _board.visible
+
+
+func _build_board() -> void:
+	var parts := _dialog("📋", "Contracts board", "Big jobs from local fleets. Finish them before the time runs out!")
+	_board = parts[0]
+	_board_list = VBoxContainer.new()
+	_board_list.add_theme_constant_override("separation", int(6 * UiTheme.PX))
+	var column: VBoxContainer = parts[1]
+	column.add_child(_board_list)
+	var ok := _button("OK")
+	ok.pressed.connect(close_board)
+	column.add_child(ok)
+
+
+## Redraws the board's slots: client, task, progress, time left, reward and the claim button.
+func _fill_board() -> void:
+	_board_seconds = 1.0
+	var px := UiTheme.PX
+	var view: Dictionary = board_view.call()
+	for child in _board_list.get_children():
+		child.queue_free()
+	for i in view.slots.size():
+		var c: Dictionary = view.slots[i]
+		var row := PanelContainer.new()
+		var box := UiTheme.panel(UiTheme.SKY, 14, 2, 2)
+		box.set_content_margin_all(8 * px)
+		row.add_theme_stylebox_override("panel", box)
+		var lines := VBoxContainer.new()
+		lines.add_theme_constant_override("separation", int(2 * px))
+		row.add_child(lines)
+		_board_list.add_child(row)
+		var def := Contracts.contract_def(c.kind)
+		if def.is_empty():
+			var waits: bool = c.endsAt > view.now
+			var note := UiTheme.label("New contract in %s" % Words.clock((c.endsAt - view.now) / 1000.0) if waits else "More contracts come as your car wash grows.", 13, UiTheme.SOFT, false)
+			note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			note.custom_minimum_size.x = 270 * px
+			lines.add_child(note)
+			continue
+		var done := Contracts.contract_done(c)
+		lines.add_child(UiTheme.label("%s %s" % [def.icon, def.client], 15, UiTheme.NAVY))
+		var left := "✓ Done" if done else "⏱ %s left" % Words.clock(maxf(0.0, c.endsAt - view.now) / 1000.0)
+		var task := UiTheme.label("%s · %d / %d · %s" % [Words.task_text(def.task, int(c.goal)), mini(int(c.progress), int(c.goal)), int(c.goal), left], 13, UiTheme.SOFT, false)
+		task.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		task.custom_minimum_size.x = 270 * px
+		lines.add_child(task)
+		var foot := HBoxContainer.new()
+		foot.add_theme_constant_override("separation", int(8 * px))
+		var reward := UiTheme.label("💎 %d" % c.gems if c.gems > 0 else Economy.format_cash(c.cash), 16, UiTheme.NOTE_DARK)
+		reward.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		foot.add_child(reward)
+		var claim := _button("Get it!")
+		claim.custom_minimum_size.x = 110 * px
+		claim.disabled = not done
+		claim.pressed.connect(func() -> void:
+			on_claim.call(i)
+			_fill_board())
+		foot.add_child(claim)
+		lines.add_child(foot)
+
+
 func _build_toast() -> void:
 	_toast = UiTheme.label("", 16, Color.WHITE, true, 3.0)
 	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -387,6 +539,8 @@ func warm(on: bool) -> void:
 	_welcome.visible = on
 	_card.visible = on
 	_toast.visible = on
+	_starter.visible = on
+	_board.visible = on
 
 
 ## The end of the last session's log (and this one's start): what the game noted before it stopped.

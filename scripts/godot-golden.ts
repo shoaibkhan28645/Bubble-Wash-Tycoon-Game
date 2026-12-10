@@ -7,6 +7,11 @@ import { join } from 'node:path';
 import { CARS, JOBS, STAGES, TUNING, UPGRADES, type Point } from '../src/core/config';
 import { readFileSync } from 'node:fs';
 import { carOfDay } from '../src/systems/daily';
+import { perkValue } from '../src/systems/perks';
+import { rankFor, perk as rankPerk, townValue } from '../src/systems/career';
+import { claimContract, countTask, refreshBoard, tasksFor } from '../src/systems/contracts';
+import { checkGoals, goalProgress } from '../src/systems/townGoals';
+import { town, SHOP } from '../src/core/config';
 import { basePay, JobBoard, roundPay, secondsToNext, streakMultiplier, type JobSpot } from '../src/systems/jobs';
 import {
   builtStages,
@@ -232,6 +237,98 @@ for (let day = 0; day < 40; day++) {
   const d = new Date(Date.UTC(2026, 11, 1 + day * 9));
   const date = d.toISOString().slice(0, 10);
   add('car_of_day', [date], carOfDay(date).id);
+}
+
+// Perks: what's worn (levels, sets, decorations up or put away) and the rank reached, every kind's capped total.
+{
+  const all = [...SHOP.outfits, ...SHOP.hats, ...SHOP.trails, ...SHOP.brands, ...SHOP.decor].map((i) => i.id);
+  const kinds = ['walk', 'walkLoaded', 'handWork', 'carry', 'staffWalk', 'staffCarry', 'staffWork', 'setPay', 'tips', 'rushPay', 'rushTime', 'contracts', 'carOfDay', 'arrivals', 'patience', 'pickupValue', 'tenthDouble', 'vipPay', 'magnet', 'reach', 'buildTime', 'offline', 'martSpend'];
+  const wardrobes: { equipped: Record<string, string>; owned: string[]; hidden: string[]; levels: Record<string, number>; best: number }[] = [
+    { equipped: {}, owned: [], hidden: [], levels: {}, best: 0 },
+    { equipped: { hat: 'cap' }, owned: ['cap'], hidden: [], levels: {}, best: 0 },
+    { equipped: { hat: 'cap' }, owned: [], hidden: [], levels: {}, best: 0 },
+    { equipped: { hat: 'cap' }, owned: ['cap'], hidden: [], levels: {}, best: 10000 },
+    { equipped: { hat: 'cap' }, owned: ['cap'], hidden: [], levels: { cap: 3 }, best: 150000 },
+  ];
+  for (let i = 0; i < 24; i++) {
+    const pick = (list: { id: string }[], k: number) => list[(i * k + 3) % list.length]!.id;
+    const owned = all.filter((_, j) => (j * 7 + i) % 3 !== 0);
+    const levels: Record<string, number> = {};
+    for (const id of owned) if ((id.length + i) % 4 === 0) levels[id] = 1 + ((id.length + i) % 5);
+    wardrobes.push({
+      equipped: { outfit: pick(SHOP.outfits, 5), hat: pick(SHOP.hats, 7), trail: pick(SHOP.trails, 3), brand: pick(SHOP.brands, 2) },
+      owned,
+      hidden: SHOP.decor.filter((_, j) => (j + i) % 4 === 0).map((d) => d.id),
+      levels,
+      best: [0, 10000, 250000][i % 3]!,
+    });
+  }
+  // Every Car Wash Crew item on, for its set's bonus.
+  const crew = SHOP.sets[0]!;
+  wardrobes.push({ equipped: { outfit: crew.items[0]!, hat: crew.items[1]!, trail: crew.items[2]! }, owned: all, hidden: [], levels: {}, best: 0 });
+  for (const w of wardrobes) {
+    const state = newGame();
+    state.wardrobe.equipped = w.equipped;
+    state.wardrobe.owned = w.owned;
+    state.wardrobe.hidden = w.hidden;
+    state.wardrobe.levels = w.levels;
+    state.counts.bestNetWorth = w.best;
+    const out: Record<string, number> = {};
+    for (const k of kinds) out[k] = perkValue(state, k as Parameters<typeof perkValue>[1], 'roadside');
+    add('perk_values', [w, kinds], out);
+  }
+  for (const worth of [0, 9999, 10000, 99999, 100000, 5e6]) add('rank_for', [worth], { id: rankFor(worth).id, walk: rankPerk({ ...newGame(), counts: { bestNetWorth: worth } }, 'walk'), slots: rankPerk({ ...newGame(), counts: { bestNetWorth: worth } }, 'contractSlots') });
+  const roadside = town();
+  for (let i = 0; i < 8; i++) {
+    const unlocked = roadside.pads.slice(0, 2 + i * 3).map((p) => p.id);
+    const t = { unlocked, building: i % 2 ? { [roadside.pads[3 + i * 2]!.id]: { endsAt: 1, halved: false } } : {}, padPaid: { [roadside.pads[4 + i * 2]!.id]: 12.5 * i }, levels: { 'bay1.speed': i, 'player.carry': i % 3, 'pump1.speed': 2 * i }, piles: { register: 40 * i, fuel: 3.25 } };
+    add('town_value', [t], townValue(roadside, t as never));
+  }
+}
+
+// Contracts: a board played through on fixed random numbers (deals, tasks counted, time running out, claims).
+{
+  let r = 0;
+  const randoms = Array.from({ length: 200 }, (_, i) => ((i * 7919) % 1000) / 1000);
+  const rand = () => randoms[r++ % randoms.length]!;
+  const state = newGame();
+  state.unlocked = ['bay1', 'register', 'washer', 'bay2', 'pump1', 'attendant', 'soap', 'mart', 'clerk', 'dryer', 'board'];
+  const t0 = 1765000000000;
+  const steps: unknown[] = [];
+  const ops: [string, number, string?][] = [
+    ['refresh', 0], ['task', 1000, 'wash'], ['task', 2000, 'wash:sedan'], ['task', 2000, 'fuel'], ['refresh', 60000],
+    ...Array.from({ length: 150 }, (_, i): [string, number, string] => ['task', 3000 + i * 200, ['wash', 'wash:sedan', 'fuel', 'snack', 'combo', 'wash:pickup', 'wash:suv'][i % 7]!]),
+    ['claim', 40000, '0'], ['claim', 40000, '1'], ['claim', 40000, '2'], ['refresh', 41000], ['refresh', 40000 + 10 * 60000],
+    ['refresh', 4 * 3600000], ['task', 4 * 3600000 + 1, 'wash'], ['refresh', 9 * 3600000],
+  ];
+  for (const [op, dt, arg] of ops) {
+    const now = t0 + dt;
+    let result: unknown = null;
+    if (op === 'refresh') result = refreshBoard(state, now, rand);
+    else if (op === 'task') result = countTask(state, arg!, now);
+    else result = claimContract(state, Number(arg), now);
+    steps.push({ op, result, slots: JSON.parse(JSON.stringify(state.contracts.slots)), cash: state.cash, gems: state.gems, counts: { ...state.counts } });
+  }
+  add('contracts_run', [state.unlocked, randoms, ops, t0], steps);
+  for (const car of [
+    { def: { id: 'sedan' }, served: ['wash'], stages: [] },
+    { def: { id: 'pickup' }, served: ['fuel', 'snack', 'wash'], stages: [{ id: 'prerinse' }, { id: 'wax' }] },
+    { def: { id: 'vip' }, served: ['fuel'], stages: [{ id: 'detail' }] },
+    { def: { id: 'suv' }, served: [], stages: [] },
+  ]) add('tasks_for', [car.def.id, car.served, car.stages], tasksFor(car));
+}
+
+// Town goals: how far along each is, and which are reached, for a few states.
+for (let i = 0; i < 6; i++) {
+  const state = newGame();
+  state.unlocked = town().pads.slice(0, 1 + i * 4).map((p) => p.id);
+  state.building = i === 3 ? { tunnel: { endsAt: 1, halved: false } } : {};
+  state.counts = { carWashes: i * 2, jobs: i % 2, contract: i, combo: i * 9 };
+  state.stars = 3.5 + i * 0.2;
+  state.goals = { done: i > 2 ? ['crew'] : [], claimed: [] };
+  const progress = town().goals.goals.map((g) => goalProgress(state, g));
+  const fresh = checkGoals(state);
+  add('town_goals', [{ unlocked: state.unlocked, building: state.building, counts: state.counts, stars: state.stars, done: i > 2 ? ['crew'] : [] }], { progress, fresh, stars: state.franchiseStars });
 }
 
 // Saves: reading (with each broken field repaired) and writing back. Only version-17 saves and text that isn't a save:

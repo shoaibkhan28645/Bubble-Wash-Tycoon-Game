@@ -56,6 +56,7 @@ var _was_done := false
 var _shot_dir := ""
 var _shots: Array[float] = []
 var _played := 0.0
+var _was_on_board := false
 ## The 3D picture is drawn in here, smaller than the screen and smoothed, then stretched over the whole screen under
 ## the interface (which is drawn full size). Godot's own way of drawing 3D smaller (its resolution scale) leaked about
 ## 300 KB a frame together with smoothing on an Adreno 618 phone, until Android closed the game (found with the memory
@@ -120,6 +121,9 @@ func _ready() -> void:
 		joystick.reset()
 	hud.on_phone_test = _start_phone_test
 	hud.on_card_closed = func() -> void: rules.story.close_news()
+	hud.on_starter_picked = func(id: String) -> void: rules.pick_starter(id)
+	hud.board_view = func() -> Dictionary: return {"slots": rules.state.contracts.slots, "now": WallClock.now_ms()}
+	hud.on_claim = func(i: int) -> void: rules.claim_contract(i)
 	add_child(sounds)
 
 	rig = CameraRig.new(camera)
@@ -701,6 +705,17 @@ func _show_story() -> void:
 			hud.hide_card()
 		else:
 			hud.story_card(front, Data.story)
+	# The free starter pick, after a story card (the autopilot may pick it itself).
+	if not rules.starter_offer.is_empty() and hud.starter_offer.is_empty() and front.is_empty():
+		hud.starter_card(rules.starter_offer)
+	elif rules.starter_offer.is_empty() and not hud.starter_offer.is_empty():
+		hud.hide_starter()
+	# The contracts board opens on stepping onto its spot (not again until stepping off), and closes on stepping off.
+	if rules.on_board and not _was_on_board:
+		hud.open_board()
+	elif not rules.on_board and hud.board_open():
+		hud.close_board()
+	_was_on_board = rules.on_board
 	rules.panel_open = hud.panel_open()
 
 

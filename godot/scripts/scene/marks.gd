@@ -148,6 +148,9 @@ var _words_box: PanelContainer
 var _words_pin: WorldLabels.Pin
 var _shown_text := ""
 var _time := 0.0
+## The contracts board's sign over its spot, with how many are done and waiting.
+var _board_pin: WorldLabels.Pin
+var _board_text: Label
 ## [{"pin", "control", "age"}]
 var _floaters: Array[Dictionary] = []
 
@@ -188,6 +191,29 @@ func update(dt: float) -> void:
 	_update_bubbles(dt)
 	_update_guide()
 	_update_floaters(dt)
+	_update_board()
+
+
+## The board's sign ("📋 Contracts", with a badge of the finished ones), once it's built.
+func _update_board() -> void:
+	var spot: Variant = _rules.board_spot
+	if spot == null:
+		return
+	if _board_pin == null:
+		var box := PanelContainer.new()
+		var style := UiTheme.panel(UiTheme.SUN, 14, 3, 3)
+		style.content_margin_left = 10 * UiTheme.PX
+		style.content_margin_right = 10 * UiTheme.PX
+		style.content_margin_top = 4 * UiTheme.PX
+		style.content_margin_bottom = 5 * UiTheme.PX
+		box.add_theme_stylebox_override("panel", style)
+		_board_text = UiTheme.label("📋 Contracts", 15, UiTheme.NAVY)
+		box.add_child(_board_text)
+		_board_pin = _labels.add(box, Vector3(spot.x, 0.3, spot.y + 1.0))
+	var ready := Contracts.ready_count(_rules.state)
+	var text := "📋 Contracts" + (" (%d)" % ready if ready > 0 else "")
+	if _board_text.text != text:
+		_board_text.text = text
 
 
 ## Floating texts asked for by the rules this frame.

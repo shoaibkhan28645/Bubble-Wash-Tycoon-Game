@@ -52,6 +52,19 @@ static func use_town(id: String) -> void:
 	story = _json("towns/%s/story" % id)
 
 
+## Any town's pads by id (for what the other towns are worth); [] for a town whose data isn't here.
+static func town_pads(id: String) -> Array:
+	if id == town_id:
+		return pads
+	if not _other_pads.has(id):
+		var path := "res://data/towns/%s/pads.json" % id
+		_other_pads[id] = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else []
+	return _other_pads[id]
+
+
+static var _other_pads := {}
+
+
 ## A station kind's definition (stations.json); an error for a kind it doesn't have.
 static func station_def(kind: String) -> Dictionary:
 	assert(stations.has(kind), "Unknown station kind: %s" % kind)
