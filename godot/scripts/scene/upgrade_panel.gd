@@ -20,6 +20,7 @@ var _cash: Callable = func() -> float: return 0.0
 var _title: Label
 var _scroll: ScrollContainer
 var _list: VBoxContainer
+var _beside_bar := MarginContainer.new()
 var _last := ""
 
 
@@ -56,7 +57,9 @@ func _init() -> void:
 	_list = VBoxContainer.new()
 	_list.add_theme_constant_override("separation", 0)
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_scroll.add_child(_list)
+	_beside_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_beside_bar.add_child(_list)
+	_scroll.add_child(_beside_bar)
 	column.add_child(_scroll)
 	add_child(column)
 	visible = false
@@ -141,6 +144,8 @@ func _row(row: Dictionary, cash: float, rule_above: bool) -> Control:
 	buy.custom_minimum_size = Vector2(98, 48) * px
 	buy.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	buy.disabled = maxed or cash < row.cost
+	# (A drag that starts on it scrolls the list.)
+	buy.mouse_filter = Control.MOUSE_FILTER_PASS
 	var on := UiTheme.panel(UiTheme.AQUA, 18, 3, 4)
 	var off := UiTheme.panel(Color("#c9d6dc"), 18, 3, 4)
 	for state in ["normal", "hover", "focus"]:
@@ -173,11 +178,15 @@ func _place() -> void:
 	if parent == null:
 		return
 	var px := UiTheme.PX
-	var view := parent.size
+	var clear := UiTheme.clear_area(parent.size)
+	var view := clear.size
 	var width := minf(WIDTH * px, view.x - 20 * px)
 	var chrome := 12 * px + 14 * px + 44 * px + 6 * px
-	_scroll.custom_minimum_size = Vector2(0, minf(_list.get_combined_minimum_size().y, view.y * MAX_HEIGHT - chrome))
+	var content := _list.get_combined_minimum_size().y
+	var room := view.y * MAX_HEIGHT - chrome
+	_scroll.custom_minimum_size = Vector2(0, minf(content, room))
+	Sheet.scroll_bar(_scroll, _beside_bar, content > room + 0.5)
 	custom_minimum_size.x = width
 	size = Vector2(width, 0)
 	reset_size()
-	position = Vector2((view.x - width) / 2, view.y - size.y - 12 * px)
+	position = clear.position + Vector2((view.x - width) / 2, view.y - size.y - 12 * px)

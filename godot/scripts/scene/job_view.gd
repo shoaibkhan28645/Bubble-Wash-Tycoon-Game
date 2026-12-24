@@ -146,6 +146,8 @@ func _pick_up(job: JobBoard.Job, hero: PersonView) -> void:
 		hero.add_child(node)
 		node.scale = Vector3.ONE * HELD_SCALE
 		node.rotation = Vector3(0, (_held.size() % 2) * 0.4, 0)
+		if node is MeshInstance3D:
+			(node as MeshInstance3D).material_override = Kit.toy_in_front
 		_held.append(node)
 
 
@@ -222,7 +224,7 @@ func _show_chip(job: JobBoard.Job, top: float) -> void:
 	_chip.scale = Vector2.ONE * (1.0 + 0.03 * (1.0 - cos(_time * TAU / 0.6)) if hurry else 1.0)
 	# Under the goals bar: on the left with the phone upright (clear of the side buttons), in the middle on its side.
 	var screen := _chip.get_parent_area_size()
-	_chip.position = Vector2(10.0 * UiTheme.PX if screen.y > screen.x else (screen.x - _chip.size.x) / 2.0, top + 6.0 * UiTheme.PX)
+	_chip.position = Vector2(UiTheme.clear_area(screen).position.x + 10.0 * UiTheme.PX if screen.y > screen.x else (screen.x - _chip.size.x) / 2.0, top + 6.0 * UiTheme.PX)
 
 
 ## It's done (everyone's happy, the car gleams, and they go after a moment), or it ran out (it all goes at once).

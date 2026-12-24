@@ -107,6 +107,8 @@ var on_board := false
 var starter_offer: Array = []
 ## Every town goal reached (the land for the next town is up for sale).
 var goals_open := false
+## The truck to the next town was just bought, and there's nothing beyond it yet: the scene says so and clears this.
+var content_ended := false
 ## The mentor should say what rush jobs are (the very first one offered): the scene shows it and clears this.
 var job_intro := false
 ## Rush job pay so far this session.
@@ -623,6 +625,10 @@ func _on_paid(paid: Dictionary) -> void:
 func _on_built(id: String) -> void:
 	_add_built(id, true)
 	_refit()
+	# The truck to the next town. (That town isn't in this version yet: the web game's end of content.)
+	if Data.pad_by_id(id).get("effects", {}).has("travel"):
+		flag("ended")
+		content_ended = true
 	save_asked = true
 
 

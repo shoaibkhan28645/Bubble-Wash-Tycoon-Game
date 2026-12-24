@@ -7,26 +7,24 @@ extends Control
 ## Rules for the buttons and claiming: an object with `state`, `claim_calendar()`, `claim_mission(i)`, `calendar_offer`.
 var _rules: RoadsideRules
 var _today: Callable
-var _safe_top: Callable
 var _column: VBoxContainer
 ## action -> {"button": Button, "badge": PanelContainer, "badge_text": Label}
 var _buttons := {}
-var _calendar: PanelContainer
+var _calendar: Sheet
 var _calendar_grid: GridContainer
 var _calendar_button: Button
 ## The calendar is open because it was offered (not from its button).
 var _offered := false
-var _missions: PanelContainer
+var _missions: Sheet
 var _mission_list: VBoxContainer
 var _shown := ""
 var _time := 0.0
 
 
-## `today() -> String`: the local date; `safe_top() -> float`: the screen's unsafe band at the top.
-func _init(rules: RoadsideRules, today: Callable, safe_top: Callable) -> void:
+## `today() -> String`: the local date; `sheets`: where its pop-ups open.
+func _init(rules: RoadsideRules, today: Callable, sheets: Sheet.Layer) -> void:
 	_rules = rules
 	_today = today
-	_safe_top = safe_top
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_column = VBoxContainer.new()
@@ -35,27 +33,32 @@ func _init(rules: RoadsideRules, today: Callable, safe_top: Callable) -> void:
 	add_child(_column)
 	_add_button("calendar", "gift", open_calendar)
 	_add_button("missions", "clipboard", open_missions)
-	_calendar = _dialog("🎁 Daily gifts", "Pop in every day for gems! Day 7 brings a free gift from the shop. Miss a day? No worries, you keep your spot.")
+	_calendar = Sheet.new("🎁 Daily gifts", "Pop in every day for gems! Day 7 brings a free gift from the shop. Miss a day? No worries, you keep your spot.")
 	_calendar_grid = GridContainer.new()
 	_calendar_grid.columns = 4
 	_calendar_grid.add_theme_constant_override("h_separation", int(6 * UiTheme.PX))
 	_calendar_grid.add_theme_constant_override("v_separation", int(6 * UiTheme.PX))
 	_calendar_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_body(_calendar).add_child(_calendar_grid)
-	_calendar_button = _button("Get it!", UiTheme.SUN)
+	_calendar.body.add_child(_calendar_grid)
+	_calendar_button = Sheet.button("Get it!", UiTheme.SUN)
 	_calendar_button.pressed.connect(func() -> void:
 		if Daily.calendar_ready(_rules.state, _today.call()):
 			_rules.claim_calendar()
+		_calendar.on_back.call())
+	# (Put away with the back button, today's gift waits behind its button.)
+	_calendar.on_back = func() -> void:
 		_rules.calendar_offer = false
-		_calendar.visible = false)
-	_body(_calendar).add_child(_calendar_button)
-	_missions = _dialog("📋 Daily missions", "Three fresh missions every day. Finish them for gems!")
+		_calendar.close()
+	_calendar.foot.add_child(_calendar_button)
+	sheets.add_child(_calendar)
+	_missions = Sheet.new("📋 Daily missions", "Three fresh missions every day. Finish them for gems!")
 	_mission_list = VBoxContainer.new()
 	_mission_list.add_theme_constant_override("separation", int(8 * UiTheme.PX))
-	_body(_missions).add_child(_mission_list)
-	var ok := _button("OK", UiTheme.SKY)
-	ok.pressed.connect(func() -> void: _missions.visible = false)
-	_body(_missions).add_child(ok)
+	_missions.body.add_child(_mission_list)
+	var ok := Sheet.button("OK")
+	ok.pressed.connect(_missions.close)
+	_missions.foot.add_child(ok)
+	sheets.add_child(_missions)
 	resized.connect(_place)
 
 
@@ -70,8 +73,6 @@ func blocks(at: Vector2) -> bool:
 	return false
 
 
-func is_open() -> bool:
-	return _calendar.visible or _missions.visible
 
 
 func update(dt: float) -> void:
@@ -99,7 +100,7 @@ func update(dt: float) -> void:
 		_offered = true
 	elif _offered and not _rules.calendar_offer:
 		_offered = false
-		_calendar.visible = false
+		_calendar.close()
 	if _missions.visible and Engine.get_process_frames() % 30 == 0:
 		_fill_missions()
 
@@ -139,49 +140,6 @@ func _add_button(action: String, icon: String, on_tap: Callable) -> void:
 	_buttons[action] = {"button": b, "badge": badge, "badge_text": badge_text}
 
 
-func _button(text: String, fill: Color) -> Button:
-	var px := UiTheme.PX
-	var b := Button.new()
-	b.text = text
-	b.add_theme_font_override("font", UiTheme.display)
-	b.add_theme_font_size_override("font_size", int(17 * px))
-	for st in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-		b.add_theme_color_override(st, UiTheme.NAVY)
-	b.add_theme_color_override("font_disabled_color", Color("#8a99a5"))
-	var normal := UiTheme.panel(fill, 14, 2, 3)
-	normal.set_content_margin_all(9 * px)
-	for st in ["normal", "hover", "focus", "pressed"]:
-		b.add_theme_stylebox_override(st, normal)
-	var off := UiTheme.panel(Color("#e6ebef"), 14, 2, 1, Color("#9aa9b4"))
-	off.set_content_margin_all(9 * px)
-	b.add_theme_stylebox_override("disabled", off)
-	return b
-
-
-func _dialog(title: String, body: String) -> PanelContainer:
-	var px := UiTheme.PX
-	var dialog := PanelContainer.new()
-	var box := UiTheme.panel(Color.WHITE, 20, 3, 4)
-	box.set_content_margin_all(16 * px)
-	dialog.add_theme_stylebox_override("panel", box)
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", int(8 * px))
-	column.add_child(UiTheme.label(title, 22, UiTheme.NAVY))
-	var words := UiTheme.label(body, 13, UiTheme.SOFT, false)
-	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	words.custom_minimum_size.x = 290 * px
-	column.add_child(words)
-	dialog.add_child(column)
-	dialog.visible = false
-	add_child(dialog)
-	dialog.resized.connect(_place)
-	return dialog
-
-
-static func _body(dialog: PanelContainer) -> VBoxContainer:
-	return dialog.get_child(0) as VBoxContainer
-
-
 ## Seven day tiles: claimed ones ticked, today's highlighted, day 7 a chest.
 func open_calendar() -> void:
 	var px := UiTheme.PX
@@ -216,15 +174,13 @@ func open_calendar() -> void:
 		tile.add_child(col)
 		_calendar_grid.add_child(tile)
 	_calendar_button.text = "Get it!" if ready else "Come back tomorrow!"
-	_calendar.visible = true
-	_place()
+	_calendar.open()
 
 
 ## Today's three missions with progress bars; finished ones can be claimed right here.
 func open_missions() -> void:
 	_fill_missions()
-	_missions.visible = true
-	_place()
+	_missions.open()
 
 
 func _fill_missions() -> void:
@@ -246,26 +202,14 @@ func _fill_missions() -> void:
 		var words := UiTheme.label(Words.mission_text(id, goal), 14, UiTheme.NAVY, false)
 		words.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		left.add_child(words)
-		var bar := ProgressBar.new()
-		bar.show_percentage = false
-		bar.custom_minimum_size = Vector2(150, 8) * px
-		bar.max_value = 1.0
-		bar.value = done / maxf(1.0, goal)
-		var under := StyleBoxFlat.new()
-		under.bg_color = Color("#e3f1f3")
-		under.set_corner_radius_all(int(4 * px))
-		var over := StyleBoxFlat.new()
-		over.bg_color = UiTheme.MINT
-		over.set_corner_radius_all(int(4 * px))
-		bar.add_theme_stylebox_override("background", under)
-		bar.add_theme_stylebox_override("fill", over)
+		var bar := Sheet.progress(done / maxf(1.0, goal))
 		left.add_child(bar)
 		var count := "%s / %s" % [Economy.format_cash(done), Economy.format_cash(goal)] if id in ["earn", "parkEarn", "airEarn"] else "%d / %d" % [floori(done), int(goal)]
 		var count_label := UiTheme.label(count, 12, UiTheme.SOFT, false)
 		count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		left.add_child(count_label)
 		row.add_child(left)
-		var claim := _button("✓" if d.claimed[i] else "💎 %d" % int(Daily.mission_def(id).get("gems", 0)), UiTheme.SUN)
+		var claim := Sheet.button("✓" if d.claimed[i] else "💎 %d" % int(Daily.mission_def(id).get("gems", 0)), UiTheme.SUN)
 		claim.custom_minimum_size = Vector2(84, 40) * px
 		claim.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		claim.disabled = d.claimed[i] or not Daily.mission_ready(state, i)
@@ -277,11 +221,10 @@ func _fill_missions() -> void:
 		_mission_list.add_child(row)
 
 
-## The buttons down the right edge, under the settings gear; the pop-ups in the middle.
+## The buttons down the right edge, under the settings gear. On a screen held sideways the days are in one row.
 func _place() -> void:
 	var px := UiTheme.PX
+	var clear := UiTheme.clear_area(size)
 	_column.reset_size()
-	_column.position = Vector2(size.x - _column.size.x - 8 * px, _safe_top.call() + 66 * px)
-	for dialog: PanelContainer in [_calendar, _missions]:
-		dialog.reset_size()
-		dialog.position = (size - dialog.size) / 2
+	_column.position = Vector2(clear.end.x - _column.size.x - 8 * px, clear.position.y + 66 * px)
+	_calendar_grid.columns = 7 if size.x > size.y else 4

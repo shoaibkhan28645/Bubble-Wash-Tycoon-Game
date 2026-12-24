@@ -55,7 +55,6 @@ var _cpu_ms := 0.0
 var _gpu_ms := 0.0
 var _frames := 0
 var _slowest := 0.0
-var _was_done := false
 var _shot_dir := ""
 var _shots: Array[float] = []
 var _played := 0.0
@@ -82,7 +81,10 @@ var _away_since := 0.0
 
 
 func _ready() -> void:
+	_turn()
 	_make_view()
+	# The back button closes what's open before it leaves the game.
+	get_tree().quit_on_go_back = false
 	look = Look.new(view3d, sun)
 	var lot := (load(LOT) as PackedScene).instantiate()
 	# Buildings are placed by the game as they're built.
@@ -111,6 +113,7 @@ func _ready() -> void:
 			var at := arg.trim_prefix("--hero=").split_floats(",")
 			rules.hero.position = Vector2(at[0], at[1])
 	hero = PersonView.new("tycoon", look)
+	hero.see_through()
 	add_child(hero)
 	cash_view = CashView.new(rules.cash)
 	add_child(cash_view)
@@ -144,7 +147,7 @@ func _ready() -> void:
 	hud.board_view = func() -> Dictionary: return {"slots": rules.state.contracts.slots, "now": WallClock.now_ms()}
 	hud.on_claim = func(i: int) -> void: rules.claim_contract(i)
 	hud.upgrades.on_buy = func(key: String) -> void: rules.upgrades.buy(key)
-	hud.add_daily(DailyView.new(rules, rules.today, hud._safe_top))
+	hud.add_daily(DailyView.new(rules, rules.today, hud.sheets))
 	hud.visible = not (test_run and args.has("--no-hud"))
 	add_child(sounds)
 
@@ -194,6 +197,8 @@ func _notification(what: int) -> void:
 			_save("put away")
 		_session_mark("closed")
 		_note("put away")
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_back()
 	if what == NOTIFICATION_APPLICATION_RESUMED:
 		_session_mark("running")
 		_note("back")
@@ -205,6 +210,25 @@ func _notification(what: int) -> void:
 				_save("offline earnings")
 				hud.welcome_back(earned)
 		_away_since = 0.0
+
+
+## The phone's back button: closes what's open; with nothing open, a second press soon after leaves the game (saved in
+## _exit_tree).
+const LEAVE_SECONDS := 3.0
+var _leave_until := 0.0
+
+
+func _back() -> void:
+	if hud == null or _warm_left > 0:
+		return
+	if hud.back():
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	if now < _leave_until:
+		get_tree().quit()
+		return
+	_leave_until = now + LEAVE_SECONDS
+	hud.toast("Press back again to leave")
 
 
 ## Saves now, noting it in the log (with how long it took, and anything that went wrong).
@@ -400,7 +424,19 @@ func _view_scale() -> Vector2:
 	return get_viewport().get_visible_rect().size / Vector2(maxi(1, view3d.size.x), maxi(1, view3d.size.y))
 
 
+## The interface is drawn on a screen this big (units), the way round the phone's held: its parts come out the same size.
+const SCREEN := Vector2i(720, 1280)
+
+
+func _turn() -> void:
+	var window := get_window()
+	var wanted := SCREEN if window.size.y >= window.size.x else Vector2i(SCREEN.y, SCREEN.x)
+	if window.content_scale_size != wanted:
+		window.content_scale_size = wanted
+
+
 func _refit() -> void:
+	_turn()
 	if look != null:
 		look.apply("resolution")
 	var screen := get_viewport().get_visible_rect().size
@@ -462,7 +498,7 @@ func _process(delta: float) -> void:
 	rig.set_area(rules.camera_area)
 	rig.update(dt, h.position)
 	labels.place(camera, _view_scale())
-	hud.update(delta, rules.slice_done)
+	hud.update(delta)
 	_lap("labels")
 	sounds.wash(dt, h.scrubbing)
 	_played += dt
@@ -563,9 +599,6 @@ func _stats(delta: float) -> void:
 	_cpu_ms += drawing
 	if _test != null:
 		_test.measure(delta, scripts, _step_ms, drawing, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
-	if rules.slice_done and not _was_done:
-		_was_done = true
-		_note("trial built")
 	if _stats_in > 0.0:
 		return
 	var n := maxi(1, _frames)
@@ -696,6 +729,29 @@ func _show_helpers() -> void:
 			_helpers[helper] = view
 		var scrubbing := (helper.working != null or helper.acting > 0.0) and helper.ground_speed < PersonView.STANDING
 		view.show_at(helper.position, helper.heading, helper.ground_speed, scrubbing)
+		_show_bubble(helper)
+
+
+## The little bubble over a helper's head: a coffee on a break; the manager's note, or a look at the golden VIP.
+var _bubbles := {}
+
+
+func _show_bubble(helper: StaffSystem.Helper) -> void:
+	var says := ""
+	if helper.on_break > 0.0:
+		says = "☕"
+	elif helper.role == "manager" and helper.acting > 0.0:
+		says = "⭐" if helper.watching else "📋"
+	var pin: WorldLabels.Pin = _bubbles.get(helper)
+	if pin == null:
+		if says == "":
+			return
+		pin = labels.add(UiPill.new(Color.WHITE, 18, 4, 1), Vector3.ZERO)
+		_bubbles[helper] = pin
+	pin.shown = says != ""
+	if says != "":
+		(pin.control as UiPill).say(says)
+		pin.at = Vector3(helper.position.x, 2.4, helper.position.y)
 
 
 func _show_cars(dt: float) -> void:
@@ -733,6 +789,9 @@ func _show_story() -> void:
 		rules.job_intro = false
 		var mentor: Dictionary = Data.story.mentor
 		hud.toast("%s %s: Someone needs a hand! Follow the glowing ring: quick jobs like this pay extra cash." % [mentor.icon, mentor.name])
+	if rules.content_ended:
+		rules.content_ended = false
+		hud.end_card()
 	var news := rules.story.news
 	var front: Dictionary = news[0] if not news.is_empty() else {}
 	if not is_same(front, hud.card_item):

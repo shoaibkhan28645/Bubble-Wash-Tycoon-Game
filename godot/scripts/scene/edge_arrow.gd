@@ -34,11 +34,12 @@ func point(dt: float, camera: Camera3D, scale: Vector2, target: Variant, top: fl
 	var behind := camera.is_position_behind(at)
 	if behind:
 		p = screen - p
-	var right := screen.x - SIDE_BAR * px
+	var clear := UiTheme.clear_area(screen)
+	var right := clear.end.x - SIDE_BAR * px
 	if not behind and p.x > 0.0 and p.x < right and p.y > top and p.y < screen.y:
 		return
-	var from := Vector2(MARGIN * px, top + MARGIN * px)
-	var to := Vector2(right - MARGIN * px, screen.y - MARGIN * px)
+	var from := Vector2(clear.position.x + MARGIN * px, top + MARGIN * px)
+	var to := Vector2(right - MARGIN * px, clear.end.y - MARGIN * px)
 	var middle := (from + to) / 2.0
 	var d := p - middle
 	# Along the line from the middle towards the target, to where it meets the edge.

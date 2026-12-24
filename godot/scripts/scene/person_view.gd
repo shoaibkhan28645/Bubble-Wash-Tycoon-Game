@@ -106,6 +106,18 @@ func hold_tool(tool: String) -> void:
 	_tool.mesh = _tool_meshes[tool]
 
 
+## Makes this the hero: where something stands in front of them, a glowing shape shows through it.
+func see_through() -> void:
+	var shape := ShaderMaterial.new()
+	shape.shader = load("res://shaders/see_through.gdshader")
+	shape.render_priority = 110
+	for m: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
+		for surface in m.mesh.get_surface_count():
+			# (Changed in place: nobody else wears the hero's model.)
+			Kit.in_front(m.mesh.surface_get_material(surface) as BaseMaterial3D)
+		m.material_overlay = shape
+
+
 ## A big happy nod (someone helped); walking cancels it.
 func cheer() -> void:
 	if _player != null and _player.has_animation("emote-yes"):

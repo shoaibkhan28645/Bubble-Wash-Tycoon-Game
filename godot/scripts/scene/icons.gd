@@ -13,6 +13,7 @@ const SHAPES := {
 	"check": "<path d=\"M4.5 12.5l5 5 10-11\" fill=\"none\" stroke=\"#ffffff\" stroke-width=\"3.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
 	"flag": "<path d=\"M5 21.5V3\" stroke=\"#0e5f73\" stroke-width=\"2.4\" stroke-linecap=\"round\"/><path d=\"M6 4h13l-3.2 4 3.2 4H6z\" fill=\"#ffd24a\" %O%/>",
 	"crown": "<path d=\"M3.5 18.5h17l1.5-11-5 4L12 4.5 7 11.5l-5-4z\" fill=\"#ffd24a\" %O%/><circle cx=\"12\" cy=\"14.5\" r=\"1.6\" fill=\"#ff5fa8\"/>",
+	"trophy": "<path d=\"M7 6H3.5c0 4 1.5 6 4.5 6.5M17 6h3.5c0 4-1.5 6-4.5 6.5\" fill=\"none\" stroke=\"#0e5f73\" stroke-width=\"1.8\" stroke-linecap=\"round\"/><path d=\"M6.5 3h11v6.5a5.5 5.5 0 01-11 0z\" fill=\"#ffd24a\" %O%/><path d=\"M12 15v3.5\" stroke=\"#0e5f73\" stroke-width=\"2.4\"/><rect x=\"7\" y=\"18\" width=\"10\" height=\"3.5\" rx=\"1.4\" fill=\"#ff5fa8\" %O%/><path d=\"M9.5 5.5v3.5\" stroke=\"#fff3c4\" stroke-width=\"1.6\" stroke-linecap=\"round\"/>",
 	"down": "<path d=\"M9 3h6v9h5l-8 9.5L4 12h5z\" fill=\"#ff5fa8\" stroke=\"#ffffff\" stroke-width=\"2\" stroke-linejoin=\"round\"/>",
 	"gear": "<path d=\"M10.2 2.5h3.6l.5 2.6 1.9.8 2.2-1.5 2.5 2.5-1.5 2.2.8 1.9 2.6.5v3.6l-2.6.5-.8 1.9 1.5 2.2-2.5 2.5-2.2-1.5-1.9.8-.5 2.6h-3.6l-.5-2.6-1.9-.8-2.2 1.5-2.5-2.5 1.5-2.2-.8-1.9-2.6-.5v-3.6l2.6-.5.8-1.9-1.5-2.2 2.5-2.5 2.2 1.5 1.9-.8z\" fill=\"#c9d6dc\" %O%/><circle cx=\"12\" cy=\"12\" r=\"3.4\" fill=\"#ffffff\" %O%/>",
 }

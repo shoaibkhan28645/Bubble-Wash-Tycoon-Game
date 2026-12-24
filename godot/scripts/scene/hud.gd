@@ -2,8 +2,9 @@ class_name Hud
 extends Control
 ## The interface over the lot: the cash and star counters at the top (src/ui/hud.ts; cash counts up smoothly as it
 ## arrives), a settings button with the picture settings, the frame rate and a "play itself" switch for testing,
-## the trial's end note once the slice is built, the welcome-back card (src/ui/welcomeBack.ts: what the crew
+## the end of the content's card (src/ui/endScreen.ts), the welcome-back card (src/ui/welcomeBack.ts: what the crew
 ## earned while the player was away, already banked), the town story's cards (src/core/press.ts), and short toasts.
+## It fits a phone held upright or sideways.
 
 var _state: GameState
 var _look: Look
@@ -11,12 +12,10 @@ var _cash: Label
 var _stars: Label
 var _shown_cash := 0.0
 var _gear: TextureButton
-var _panel: PanelContainer
+var _panel: Sheet
 var _fps: Label
 var _setting_buttons := {}
-var _end: PanelContainer
-const END_SECONDS := 8.0
-var _end_seconds := 0.0
+var _end: Sheet
 var _frames := 0
 var _frame_time := 0.0
 var _seconds := 0.0
@@ -29,40 +28,43 @@ var crashed_before := false:
 		if _crash_note != null:
 			_crash_note.visible = value
 			if value:
-				_panel.visible = true
-				_panel.position = (size - _panel.size) / 2
+				_panel.open()
 var _crash_note: Label
 var on_autopilot: Callable = func(_on: bool) -> void: pass
 ## The phone test was asked for (it plays itself while it runs).
 var on_phone_test: Callable = func() -> void: pass
 var _auto: Button
-var _welcome: PanelContainer
+var _welcome: Sheet
 var _welcome_cash: Label
 var _welcome_away: Label
 ## The story card showing (its news item from Story.news, or {}), and what's on it.
 var card_item: Dictionary = {}
 var on_card_closed: Callable = func() -> void: pass
-var _card: PanelContainer
+var _card: Sheet
 var _card_shout: Label
 var _card_headline: Label
 var _card_body: Label
 var _card_quote: Label
 var _card_button: Button
+## The cash counter and the rating, in the middle of the top.
+var _top_row: HBoxContainer
 var _toast: Label
 var _toast_seconds := 0.0
 ## The free starter pick (one of three items): `on_starter_picked(id)` runs on a tap.
 var on_starter_picked: Callable = func(_id: String) -> void: pass
 var starter_offer: Array = []
-var _starter: PanelContainer
+var _starter: Sheet
 var _starter_buttons: VBoxContainer
 ## The contracts board's pop-up: its slots, from `board_view()` {"slots", "now"}; `on_claim(i)` claims one.
 var board_view: Callable = func() -> Dictionary: return {"slots": [], "now": 0.0}
 var on_claim: Callable = func(_i: int) -> void: pass
-var _board: PanelContainer
+var _board: Sheet
 var _board_list: VBoxContainer
 var _board_seconds := 0.0
 ## The upgrade pad's panel (a bottom sheet).
 var upgrades := UpgradePanel.new()
+## Every pop-up, over the rest.
+var sheets := Sheet.Layer.new()
 ## The town goals' bar and list.
 var goals: GoalsView
 ## The daily gift and missions buttons and pop-ups (the scene adds them: they need the rules).
@@ -85,25 +87,35 @@ func _init(state: GameState, look: Look) -> void:
 	_build_starter()
 	_build_board()
 	add_child(upgrades)
-	goals = GoalsView.new(state, _safe_top)
+	goals = GoalsView.new(state, sheets)
+	goals.beside = _top_row
 	add_child(goals)
+	add_child(sheets)
 
 
 ## Whether a touch here is on a button (not for the joystick).
 func blocks(at: Vector2) -> bool:
 	if _gear.get_global_rect().grow(8).has_point(at):
 		return true
-	# The welcome-back card, story cards and other pop-ups take every tap until they're closed.
-	if _welcome.visible or _card.visible or _starter.visible or _board.visible:
+	# The pop-ups take every tap until they're closed.
+	if sheets.is_open():
 		return true
 	if upgrades.visible and upgrades.get_global_rect().has_point(at):
 		return true
-	if goals.blocks(at) or (daily != null and daily.blocks(at)):
+	return goals.blocks(at) or (daily != null and daily.blocks(at))
+
+
+## The phone's back button: closes what's open, the top one first. False if nothing was.
+func back() -> bool:
+	if sheets.back():
 		return true
-	return _panel.visible and _panel.get_global_rect().has_point(at)
+	if upgrades.visible:
+		upgrades.close()
+		return true
+	return false
 
 
-func update(dt: float, slice_done: bool) -> void:
+func update(dt: float) -> void:
 	if _toast_seconds > 0.0:
 		_toast_seconds -= dt
 		_toast.modulate.a = clampf(_toast_seconds / 0.5, 0.0, 1.0)
@@ -123,10 +135,6 @@ func update(dt: float, slice_done: bool) -> void:
 		_shown_cash = cash
 	_cash.text = Economy.format_cash(_shown_cash)
 	_stars.text = "%.1f" % _state.stars
-	# The trial's end note shows for a few seconds once it's built (it would cover the till's cash).
-	if slice_done:
-		_end_seconds += dt
-	_end.visible = slice_done and _end_seconds < END_SECONDS and not _panel.visible and not _welcome.visible
 	_frames += 1
 	_frame_time += dt
 	_seconds += dt
@@ -144,10 +152,10 @@ func update(dt: float, slice_done: bool) -> void:
 func _build_top() -> void:
 	var px := UiTheme.PX
 	var row := HBoxContainer.new()
+	_top_row = row
 	row.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", int(8 * px))
-	row.position = Vector2(0, 10 * px + _safe_top())
 	row.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# The cash pill: the note sticks out on its left.
@@ -173,9 +181,13 @@ func _build_top() -> void:
 	star_pill.add_child(star_row)
 	row.add_child(star_pill)
 	add_child(row)
-	# Keeps the row centred as it changes width.
-	row.resized.connect(func() -> void: row.position.x = (size.x - row.size.x) / 2)
-	resized.connect(func() -> void: row.position.x = (size.x - row.size.x) / 2)
+	# In the middle of the top, whatever its width.
+	var place := func() -> void:
+		var clear := UiTheme.clear_area(size)
+		row.position = Vector2((size.x - row.size.x) / 2, clear.position.y + 10 * px)
+	row.resized.connect(place)
+	row.resized.connect(func() -> void: goals._place())
+	resized.connect(place)
 
 
 ## A white pill with an ink rim, `left`/`right` CSS px of padding, 40 px tall.
@@ -199,53 +211,52 @@ func _build_settings() -> void:
 	_gear.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
 	_gear.custom_minimum_size = Vector2.ONE * 40 * px
 	_gear.size = Vector2.ONE * 40 * px
-	_gear.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_gear.position = Vector2(-50 * px, 10 * px + _safe_top())
 	add_child(_gear)
-	_panel = PanelContainer.new()
-	var box := UiTheme.panel(Color.WHITE, 20, 3, 4)
-	box.set_content_margin_all(14 * px)
-	_panel.add_theme_stylebox_override("panel", box)
-	_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_panel.visible = false
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", int(8 * px))
-	column.add_child(UiTheme.label("Settings", 22, UiTheme.NAVY))
+	resized.connect(func() -> void:
+		var clear := UiTheme.clear_area(size)
+		_gear.position = Vector2(clear.end.x - 50 * px, clear.position.y + 10 * px))
+	_panel = Sheet.new("Settings", "", 260)
+	_panel.dims = false
 	_fps = UiTheme.label("", 13, UiTheme.SOFT, false)
-	column.add_child(_fps)
+	_panel.body.add_child(_fps)
 	for setting in Look.OPTIONS:
-		var b := _button(_look.label(setting))
+		var b := Sheet.button(_look.label(setting))
 		b.pressed.connect(func() -> void:
 			_look.next(setting)
 			b.text = _look.label(setting))
 		_setting_buttons[setting] = b
-		column.add_child(b)
-	_auto = _button("Play itself: off")
+		_panel.body.add_child(b)
+	_auto = Sheet.button("Play itself: off")
 	_auto.pressed.connect(func() -> void: set_autopilot(not autopilot))
-	column.add_child(_auto)
-	var test := _button("Phone test (2 min)")
+	_panel.body.add_child(_auto)
+	var test := Sheet.button("Phone test (2 min)")
 	test.pressed.connect(func() -> void:
-		_panel.visible = false
+		_panel.close()
 		set_autopilot(true)
 		on_phone_test.call())
-	column.add_child(test)
+	_panel.body.add_child(test)
 	_crash_note = UiTheme.label("The game closed by itself last time.\nCopy its log and send it over.", 13, UiTheme.PINK_DEEP, false)
 	_crash_note.visible = false
-	column.add_child(_crash_note)
-	var copy := _button("Copy the last log")
+	_panel.body.add_child(_crash_note)
+	var copy := Sheet.button("Copy the last log")
 	copy.pressed.connect(func() -> void:
 		DisplayServer.clipboard_set(_last_log())
 		copy.text = "Copied: paste it in a message")
-	column.add_child(copy)
-	var close := _button("Close")
-	close.pressed.connect(func() -> void: _panel.visible = false)
-	column.add_child(close)
-	_panel.add_child(column)
-	add_child(_panel)
-	_panel.resized.connect(func() -> void: _panel.position = (size - _panel.size) / 2)
+	_panel.body.add_child(copy)
+	_add_ok(_panel, "Close")
+	sheets.add_child(_panel)
 	_gear.pressed.connect(func() -> void:
-		_panel.visible = not _panel.visible
-		_panel.position = (size - _panel.size) / 2)
+		if _panel.visible:
+			_panel.close()
+		else:
+			_panel.open())
+
+
+## A button at a sheet's foot that closes it.
+func _add_ok(sheet: Sheet, words := "OK") -> void:
+	var ok := Sheet.button(words)
+	ok.pressed.connect(func() -> void: sheet.on_back.call())
+	sheet.foot.add_child(ok)
 
 
 func set_autopilot(on: bool) -> void:
@@ -256,92 +267,46 @@ func set_autopilot(on: bool) -> void:
 	on_autopilot.call(on)
 
 
-func _button(text: String) -> Button:
-	var px := UiTheme.PX
-	var b := Button.new()
-	b.text = text
-	b.add_theme_font_override("font", UiTheme.display)
-	b.add_theme_font_size_override("font_size", int(17 * px))
-	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-		b.add_theme_color_override(state, UiTheme.NAVY)
-	var normal := UiTheme.panel(UiTheme.SKY, 14, 2, 3)
-	normal.set_content_margin_all(9 * px)
-	var pressed := UiTheme.panel(UiTheme.MINT, 14, 2, 1)
-	pressed.set_content_margin_all(9 * px)
-	b.add_theme_stylebox_override("normal", normal)
-	b.add_theme_stylebox_override("hover", normal)
-	b.add_theme_stylebox_override("focus", normal)
-	b.add_theme_stylebox_override("pressed", pressed)
-	var off := UiTheme.panel(Color("#e6ebef"), 14, 2, 1, Color("#9aa9b4"))
-	off.set_content_margin_all(9 * px)
-	b.add_theme_stylebox_override("disabled", off)
-	b.add_theme_color_override("font_disabled_color", Color("#8a99a5"))
-	b.custom_minimum_size.x = 260 * px
-	return b
+## The truck to the next town is bought, and that town isn't open yet: that's all there is for now (the lot keeps
+## running).
+func end_card() -> void:
+	_end.open()
 
 
 func _build_end() -> void:
-	var px := UiTheme.PX
-	_end = PanelContainer.new()
-	var box := UiTheme.panel(Color.WHITE, 20, 3, 4)
-	box.set_content_margin_all(13 * px)
-	_end.add_theme_stylebox_override("panel", box)
-	_end.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", int(4 * px))
-	column.add_child(UiTheme.label("Trial built!", 22, UiTheme.NAVY))
-	column.add_child(UiTheme.label("More of the town is coming next.", 14, UiTheme.SOFT, false))
-	_end.add_child(column)
-	_end.visible = false
-	_end.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	add_child(_end)
-	_end.resized.connect(func() -> void: _end.position = Vector2((size.x - _end.size.x) / 2, size.y - _end.size.y - 40 * px))
-	resized.connect(func() -> void: _end.position = Vector2((size.x - _end.size.x) / 2, size.y - _end.size.y - 40 * px))
+	_end = Sheet.new("You finished your first town!", "", 280)
+	var trophy := Icons.rect("trophy", 76)
+	trophy.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_end.body.add_child(trophy)
+	_end.body.add_child(Sheet.text("Next stop: Willowbrook, a farming village. It opens soon! Your businesses here keep earning while you wait.", 14, UiTheme.SOFT, 280))
+	_add_ok(_end, "Keep playing")
+	sheets.add_child(_end)
 
 
 ## The welcome-back card: `earned` {"cash", "seconds"} (already added to the cash).
 func welcome_back(earned: Dictionary) -> void:
 	_welcome_cash.text = Economy.format_cash(earned.cash)
 	_welcome_away.text = "Your crew made this while you were out · %s" % Offline.format_away(earned.seconds)
-	_welcome.visible = true
+	_welcome.open()
 
 
 func _build_welcome() -> void:
-	var px := UiTheme.PX
-	_welcome = PanelContainer.new()
-	var box := UiTheme.panel(Color.WHITE, 20, 3, 4)
-	box.set_content_margin_all(16 * px)
-	_welcome.add_theme_stylebox_override("panel", box)
-	_welcome.set_anchors_preset(Control.PRESET_CENTER)
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", int(8 * px))
-	column.add_child(UiTheme.label("Welcome back!", 24, UiTheme.NAVY))
+	_welcome = Sheet.new("Welcome back!", "", 260)
 	var bag := Icons.rect("cash", 72)
 	bag.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	column.add_child(bag)
+	_welcome.body.add_child(bag)
 	_welcome_cash = UiTheme.label("0", 30, UiTheme.NOTE_DARK)
-	column.add_child(_welcome_cash)
-	_welcome_away = UiTheme.label("", 14, UiTheme.SOFT, false)
-	_welcome_away.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_welcome_away.custom_minimum_size.x = 260 * px
-	column.add_child(_welcome_away)
-	var note := UiTheme.label("Your crew saves up to 20 minutes of earnings while you’re away. The manager’s Offline time upgrade stretches that!", 12, UiTheme.SOFT, false)
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.custom_minimum_size.x = 260 * px
-	column.add_child(note)
-	var grab := _button("Grab it!")
-	grab.pressed.connect(func() -> void: _welcome.visible = false)
-	column.add_child(grab)
-	_welcome.add_child(column)
-	_welcome.visible = false
-	add_child(_welcome)
-	_welcome.resized.connect(func() -> void: _welcome.position = (size - _welcome.size) / 2)
-	resized.connect(func() -> void: _welcome.position = (size - _welcome.size) / 2)
+	_welcome.body.add_child(_welcome_cash)
+	_welcome_away = Sheet.text("", 14, UiTheme.SOFT, 260)
+	_welcome.body.add_child(_welcome_away)
+	_welcome.body.add_child(Sheet.text("Your crew saves up to 20 minutes of earnings while you’re away. The manager’s Offline time upgrade stretches that!", 12, UiTheme.SOFT, 260))
+	_add_ok(_welcome, "Grab it!")
+	sheets.add_child(_welcome)
 
 
 ## A card or panel is open (rush jobs wait meanwhile).
 func panel_open() -> bool:
-	return _welcome.visible or _card.visible or _panel.visible or _starter.visible or _board.visible or upgrades.visible or goals.is_open() or (daily != null and daily.is_open())
+	return sheets.is_open() or upgrades.visible
 
 
 ## A story beat's card: `item` from Story.news ({"beat", ...}); `story` the town's story data (who's who).
@@ -356,13 +321,13 @@ func story_card(item: Dictionary, story: Dictionary) -> void:
 	if _card_quote.visible:
 		_card_quote.text = "%s %s: “%s”" % [who.icon, who.name, beat.words]
 	_card_button.text = beat.get("button", "OK")
-	_card.visible = true
+	_card.open()
 
 
 ## No story card (the autopilot closed it, or there's none).
 func hide_card() -> void:
 	card_item = {}
-	_card.visible = false
+	_card.close()
 
 
 ## A short message for a few seconds ("🌟 Car of the Day: Fire truck! Pays 10×").
@@ -374,61 +339,23 @@ func toast(text: String) -> void:
 
 
 func _build_card() -> void:
-	var px := UiTheme.PX
-	_card = PanelContainer.new()
-	var box := UiTheme.panel(Color.WHITE, 20, 3, 4)
-	box.set_content_margin_all(16 * px)
-	_card.add_theme_stylebox_override("panel", box)
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", int(8 * px))
+	_card = Sheet.new("", "", 280)
 	_card_shout = UiTheme.label("", 16, UiTheme.SOFT)
-	column.add_child(_card_shout)
+	_card.body.add_child(_card_shout)
 	_card_headline = UiTheme.label("", 24, UiTheme.NAVY)
 	_card_headline.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_card_headline.custom_minimum_size.x = 280 * px
-	column.add_child(_card_headline)
-	for i in 2:
-		var l := UiTheme.label("", 14 if i == 0 else 13, UiTheme.SOFT if i == 0 else UiTheme.NOTE_DARK, false)
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.custom_minimum_size.x = 280 * px
-		column.add_child(l)
-		if i == 0:
-			_card_body = l
-		else:
-			_card_quote = l
-	_card_button = _button("OK")
-	_card_button.pressed.connect(func() -> void:
+	_card_headline.custom_minimum_size.x = 280 * UiTheme.PX
+	_card.body.add_child(_card_headline)
+	_card_body = Sheet.text("", 14, UiTheme.SOFT, 280)
+	_card.body.add_child(_card_body)
+	_card_quote = Sheet.text("", 13, UiTheme.NOTE_DARK, 280)
+	_card.body.add_child(_card_quote)
+	_card.on_back = func() -> void:
 		hide_card()
-		on_card_closed.call())
-	column.add_child(_card_button)
-	_card.add_child(column)
-	_card.visible = false
-	add_child(_card)
-	_card.resized.connect(func() -> void: _card.position = (size - _card.size) / 2)
-	resized.connect(func() -> void: _card.position = (size - _card.size) / 2)
-
-
-## A pop-up in the middle of the screen: an icon and a title over `column` (the caller fills it).
-func _dialog(icon: String, title: String, body: String) -> Array:
-	var px := UiTheme.PX
-	var dialog := PanelContainer.new()
-	var box := UiTheme.panel(Color.WHITE, 20, 3, 4)
-	box.set_content_margin_all(16 * px)
-	dialog.add_theme_stylebox_override("panel", box)
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", int(8 * px))
-	column.add_child(UiTheme.label("%s %s" % [icon, title], 22, UiTheme.NAVY))
-	var words := UiTheme.label(body, 14, UiTheme.SOFT, false)
-	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	words.custom_minimum_size.x = 290 * px
-	column.add_child(words)
-	dialog.add_child(column)
-	dialog.visible = false
-	add_child(dialog)
-	var place := func() -> void: dialog.position = (size - dialog.size) / 2
-	dialog.resized.connect(place)
-	resized.connect(place)
-	return [dialog, column]
+		on_card_closed.call()
+	_add_ok(_card)
+	_card_button = _card.foot.get_child(0)
+	sheets.add_child(_card)
 
 
 ## Offers the free starter pick: `offer` the items' ids.
@@ -442,37 +369,38 @@ func starter_card(offer: Array) -> void:
 			continue
 		var icon: String = item.get("icon", "🎁") if item.slot in ["hat", "trail"] else "👔"
 		var perk := (" · " + Words.perk_short(item.perk)) if item.has("perk") else ""
-		var b := _button("%s %s%s" % [icon, item.name, perk])
+		var b := Sheet.button("%s %s%s" % [icon, item.name, perk])
 		b.pressed.connect(func() -> void:
-			_starter.visible = false
+			_starter.close()
 			starter_offer = []
 			on_starter_picked.call(id))
 		_starter_buttons.add_child(b)
-	_starter.visible = true
+	_starter.open()
 
 
 ## No starter pick on screen (it was picked, here or by the autopilot).
 func hide_starter() -> void:
 	starter_offer = []
-	_starter.visible = false
+	_starter.close()
 
 
 func _build_starter() -> void:
-	var parts := _dialog("🎁", "Pick a free starter item!", "Everything you wear has a perk. Pick one to start; you can swap it any time in the Bubble Shop.")
-	_starter = parts[0]
+	_starter = Sheet.new("🎁 Pick a free starter item!", "Everything you wear has a perk. Pick one to start; you can swap it any time in the Bubble Shop.")
+	_starter.keeps = true
 	_starter_buttons = VBoxContainer.new()
 	_starter_buttons.add_theme_constant_override("separation", int(6 * UiTheme.PX))
-	(parts[1] as VBoxContainer).add_child(_starter_buttons)
+	_starter.body.add_child(_starter_buttons)
+	sheets.add_child(_starter)
 
 
 ## Opens the contracts board (the hero stepped onto its spot); it keeps its timers ticking while open.
 func open_board() -> void:
 	_fill_board()
-	_board.visible = true
+	_board.open()
 
 
 func close_board() -> void:
-	_board.visible = false
+	_board.close()
 
 
 func board_open() -> bool:
@@ -480,15 +408,12 @@ func board_open() -> bool:
 
 
 func _build_board() -> void:
-	var parts := _dialog("📋", "Contracts board", "Big jobs from local fleets. Finish them before the time runs out!")
-	_board = parts[0]
+	_board = Sheet.new("📋 Contracts board", "Big jobs from local fleets. Finish them before the time runs out!")
 	_board_list = VBoxContainer.new()
 	_board_list.add_theme_constant_override("separation", int(6 * UiTheme.PX))
-	var column: VBoxContainer = parts[1]
-	column.add_child(_board_list)
-	var ok := _button("OK")
-	ok.pressed.connect(close_board)
-	column.add_child(ok)
+	_board.body.add_child(_board_list)
+	_add_ok(_board)
+	sheets.add_child(_board)
 
 
 ## Redraws the board's slots: client, task, progress, time left, reward and the claim button.
@@ -528,7 +453,7 @@ func _fill_board() -> void:
 		var reward := UiTheme.label("💎 %d" % c.gems if c.gems > 0 else Economy.format_cash(c.cash), 16, UiTheme.NOTE_DARK)
 		reward.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		foot.add_child(reward)
-		var claim := _button("Get it!")
+		var claim := Sheet.button("Get it!", UiTheme.SUN)
 		claim.custom_minimum_size.x = 110 * px
 		claim.disabled = not done
 		claim.pressed.connect(func() -> void:
@@ -544,7 +469,7 @@ func _build_toast() -> void:
 	_toast.visible = false
 	add_child(_toast)
 	# Under the cash counter (in portrait, under the goals bar too).
-	var place := func() -> void: _toast.position = Vector2((size.x - _toast.size.x) / 2, _safe_top() + (68.0 if size.x > size.y else 112.0) * UiTheme.PX)
+	var place := func() -> void: _toast.position = Vector2((size.x - _toast.size.x) / 2, UiTheme.clear_area(size).position.y + (68.0 if size.x > size.y else 112.0) * UiTheme.PX)
 	_toast.resized.connect(place)
 	resized.connect(place)
 
@@ -558,13 +483,8 @@ func add_daily(view: DailyView) -> void:
 
 ## Shows the panels once (the loading screen covers them), so their first showing doesn't stall a frame.
 func warm(on: bool) -> void:
-	_panel.visible = on
-	_end.visible = on
-	_welcome.visible = on
-	_card.visible = on
+	sheets.warm(on)
 	_toast.visible = on
-	_starter.visible = on
-	_board.visible = on
 	upgrades.visible = on
 
 
@@ -600,16 +520,6 @@ static func _android_log() -> String:
 	return out
 
 
-## The screen's unsafe band at the top (a notch, the status bar), in screen units.
-func _safe_top() -> float:
-	var safe := DisplayServer.get_display_safe_area()
-	var window := DisplayServer.window_get_size()
-	if window.y <= 0 or safe.size.y <= 0:
-		return 0.0
-	var view := get_viewport_rect().size if is_inside_tree() else Vector2(720, 1280)
-	return maxf(0.0, safe.position.y * view.y / window.y)
-
-
 ## How far down the screen the bars at its top reach (screen units): the cash, and the goals bar when it shows.
 func top_band() -> float:
-	return maxf(_safe_top() + 56.0 * UiTheme.PX, goals.bottom())
+	return maxf(UiTheme.clear_area(size).position.y + 56.0 * UiTheme.PX, goals.bottom())

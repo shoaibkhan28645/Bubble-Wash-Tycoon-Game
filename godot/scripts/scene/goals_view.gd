@@ -11,19 +11,21 @@ var _text: Label
 var _count: Label
 var _fill: ColorRect
 var _track: Control
-var _dialog: PanelContainer
+var _dialog: Sheet
+var _sheets: Sheet.Layer
+## The cash counter: on a screen held sideways the bar has the room up to it.
+var beside: Control
 var _stars: Label
 var _list: VBoxContainer
 var _shown := ""
 var _time := 0.0
 var _hot := false
-var _safe_top: Callable
 
 
-## `safe_top() -> float`: the screen's unsafe band at the top.
-func _init(state: GameState, safe_top: Callable) -> void:
+## `sheets`: where its list opens.
+func _init(state: GameState, sheets: Sheet.Layer) -> void:
 	_state = state
-	_safe_top = safe_top
+	_sheets = sheets
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_build_bar()
@@ -35,7 +37,7 @@ func _init(state: GameState, safe_top: Callable) -> void:
 static func goal_text(goal: Dictionary) -> String:
 	var key: String = "goal_" + goal.id
 	if Words.TEXT.has(key):
-		return Words.TEXT[key].replace("{n}", str(int(goal.get("goal", goal.get("stars", 1)))))
+		return Words.TEXT[key].replace("{n}", String.num(goal.get("goal", goal.get("stars", 1)), 1).trim_suffix(".0"))
 	var pad = Data.pad_by_id(goal.get("built", ""))
 	return "Build: %s" % (pad.name if pad != null else goal.id)
 
@@ -45,8 +47,6 @@ func blocks(at: Vector2) -> bool:
 	return _dialog.visible or (_bar.visible and _bar.get_global_rect().has_point(at))
 
 
-func is_open() -> bool:
-	return _dialog.visible
 
 
 func update(dt: float) -> void:
@@ -136,53 +136,22 @@ func _build_bar() -> void:
 
 
 func _build_dialog() -> void:
-	var px := UiTheme.PX
-	_dialog = PanelContainer.new()
-	var box := UiTheme.panel(Color.WHITE, 20, 3, 4)
-	box.set_content_margin_all(16 * px)
-	_dialog.add_theme_stylebox_override("panel", box)
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", int(8 * px))
-	column.add_child(UiTheme.label("🏁 Town goals", 22, UiTheme.NAVY))
-	var body := UiTheme.label("Reach every goal to put the land for your next business up for sale. Each goal reached earns a franchise star; claim its gems here.", 13, UiTheme.SOFT, false)
-	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.custom_minimum_size.x = 300 * px
-	column.add_child(body)
+	_dialog = Sheet.new("🏁 Town goals", "Reach every goal to put the land for your next business up for sale. Each goal reached earns a franchise star; claim its gems here.", 300)
 	_stars = UiTheme.label("", 15, Color("#b07a00"), false)
-	column.add_child(_stars)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_dialog.body.add_child(_stars)
 	_list = VBoxContainer.new()
-	_list.add_theme_constant_override("separation", int(6 * px))
-	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(_list)
-	column.add_child(scroll)
-	_list.resized.connect(func() -> void:
-		scroll.custom_minimum_size.y = minf(_list.get_combined_minimum_size().y, size.y * 0.5)
-		_place())
-	var ok := Button.new()
-	ok.text = "OK"
-	ok.add_theme_font_override("font", UiTheme.display)
-	ok.add_theme_font_size_override("font_size", int(17 * px))
-	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-		ok.add_theme_color_override(state, UiTheme.NAVY)
-	var normal := UiTheme.panel(UiTheme.SKY, 14, 2, 3)
-	normal.set_content_margin_all(9 * px)
-	for state in ["normal", "hover", "focus", "pressed"]:
-		ok.add_theme_stylebox_override(state, normal)
-	ok.pressed.connect(func() -> void: _dialog.visible = false)
-	column.add_child(ok)
-	_dialog.add_child(column)
-	_dialog.visible = false
-	add_child(_dialog)
-	_dialog.resized.connect(_place)
+	_list.add_theme_constant_override("separation", int(6 * UiTheme.PX))
+	_dialog.body.add_child(_list)
+	var ok := Sheet.button("OK")
+	ok.pressed.connect(_dialog.close)
+	_dialog.foot.add_child(ok)
+	_sheets.add_child(_dialog)
 
 
 ## Opens the list: every goal with its progress; reached ones are claimed here for their gems.
 func open_list() -> void:
 	_fill_list()
-	_dialog.visible = true
-	_place()
+	_dialog.open()
 
 
 func _fill_list() -> void:
@@ -202,19 +171,7 @@ func _fill_list() -> void:
 		var words := UiTheme.label(goal_text(goal), 14, UiTheme.NAVY, false)
 		words.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		left.add_child(words)
-		var bar := ProgressBar.new()
-		bar.show_percentage = false
-		bar.custom_minimum_size = Vector2(150, 8) * px
-		bar.max_value = 1.0
-		bar.value = 1.0 if done else clampf(float(p.value) / maxf(1e-6, float(p.target)), 0.0, 1.0)
-		var under := StyleBoxFlat.new()
-		under.bg_color = Color("#e3f1f3")
-		under.set_corner_radius_all(int(4 * px))
-		var over := StyleBoxFlat.new()
-		over.bg_color = UiTheme.MINT
-		over.set_corner_radius_all(int(4 * px))
-		bar.add_theme_stylebox_override("background", under)
-		bar.add_theme_stylebox_override("fill", over)
+		var bar := Sheet.progress(1.0 if done else float(p.value) / maxf(1e-6, float(p.target)))
 		left.add_child(bar)
 		var count := "✓" if done else ("★ %.1f / %s" % [p.value, p.target] if goal.has("stars") else ("" if goal.has("built") else "%d / %d" % [floori(p.value), p.target]))
 		if count != "":
@@ -222,18 +179,9 @@ func _fill_list() -> void:
 			c.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 			left.add_child(c)
 		row.add_child(left)
-		var claim := Button.new()
+		var claim := Sheet.button("", UiTheme.SUN, 15)
 		claim.custom_minimum_size = Vector2(84, 40) * px
 		claim.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		claim.add_theme_font_override("font", UiTheme.display)
-		claim.add_theme_font_size_override("font_size", int(15 * px))
-		for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-			claim.add_theme_color_override(state, UiTheme.NAVY)
-		claim.add_theme_color_override("font_disabled_color", Color("#8a99a5"))
-		var on := UiTheme.panel(UiTheme.SUN, 14, 2, 3)
-		for state in ["normal", "hover", "focus", "pressed"]:
-			claim.add_theme_stylebox_override(state, on)
-		claim.add_theme_stylebox_override("disabled", UiTheme.panel(Color("#e6ebef"), 14, 2, 1, Color("#9aa9b4")))
 		if _state.goals.claimed.has(goal.id):
 			claim.text = "✓"
 			claim.disabled = true
@@ -248,20 +196,19 @@ func _fill_list() -> void:
 		_list.add_child(row)
 
 
-## The bar under the cash counter on the left (at the top in landscape, beside it); the list in the middle.
+## The bar under the cash counter on the left (at the top in landscape, up to it).
 func _place() -> void:
 	var px := UiTheme.PX
 	var landscape := size.x > size.y
-	var top: float = _safe_top.call() + (10.0 if landscape else 64.0) * px
-	var max_width := maxf(120 * px, size.x / 2 - 190 * px) if landscape else size.x - 96 * px
+	var clear := UiTheme.clear_area(size)
+	var top := clear.position.y + (10.0 if landscape else 64.0) * px
+	var max_width := maxf(120 * px, (size.x - beside.size.x) / 2 - clear.position.x - 34 * px) if landscape else size.x - 96 * px
 	# As wide as its words, up to max_width (then they end in "…").
 	var font := _text.get_theme_font("font")
 	var words := font.get_string_size(_text.text, HORIZONTAL_ALIGNMENT_LEFT, -1, _text.get_theme_font_size("font_size")).x
 	var rest := _bar.get_combined_minimum_size()
 	_bar.size = Vector2(minf(rest.x + words + 2.0, max_width), rest.y)
-	_bar.position = Vector2(10 * px, top)
-	_dialog.reset_size()
-	_dialog.position = (size - _dialog.size) / 2
+	_bar.position = Vector2(clear.position.x + 10 * px, top)
 
 
 ## Where the bar's lower edge is (screen units), or 0 while it's hidden.

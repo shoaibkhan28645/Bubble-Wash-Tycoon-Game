@@ -7,6 +7,8 @@ class_name Kit
 static var toy: StandardMaterial3D = _toy(false)
 ## The same, unlit (the web game's MeshBasicMaterial: pads, bills and sparks in flight).
 static var flat: StandardMaterial3D = _toy(true)
+## The first, for what the hero holds and carries (see in_front).
+static var toy_in_front: StandardMaterial3D = in_front(_toy(false))
 
 
 static func _toy(unshaded: bool) -> StandardMaterial3D:
@@ -16,6 +18,17 @@ static func _toy(unshaded: bool) -> StandardMaterial3D:
 	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	if unshaded:
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	return m
+
+
+## The hero's own things: drawn last of all that's solid, marking the pixels they show in, so the shape that shows
+## where the hero is hidden (shaders/see_through.gdshader) never goes over them.
+static func in_front(m: BaseMaterial3D) -> BaseMaterial3D:
+	m.render_priority = 100
+	m.stencil_mode = BaseMaterial3D.STENCIL_MODE_CUSTOM
+	m.stencil_flags = BaseMaterial3D.STENCIL_FLAG_WRITE
+	m.stencil_compare = BaseMaterial3D.STENCIL_COMPARE_ALWAYS
+	m.stencil_reference = 1
 	return m
 
 

@@ -22,7 +22,7 @@ file_logging/enable_file_logging=true
 
 window/size/viewport_width=720
 window/size/viewport_height=1280
-window/handheld/orientation=1
+window/handheld/orientation=6
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 

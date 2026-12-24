@@ -20,6 +20,8 @@ const WHITE := Color.WHITE
 const NOTE := Color("#5cc977")
 const NOTE_DARK := Color("#2f9e57")
 
+## Pretends the screen has these unsafe edges (screen units: left, top, right, bottom), for pictures on a computer.
+static var pretend_edges := Vector4.ZERO
 static var display: FontFile = load("res://fonts/lilita-one.woff2")
 static var body: FontFile = load("res://fonts/nunito-900.woff2")
 
@@ -53,3 +55,14 @@ static func label(text: String, size: float, colour: Color, display_font := true
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return l
+
+
+## The part of a `view` (screen units) clear of the screen's cut-outs: the camera hole, the status bar, round corners.
+static func clear_area(view: Vector2) -> Rect2:
+	var edges := pretend_edges
+	var safe := DisplayServer.get_display_safe_area()
+	var window := DisplayServer.window_get_size()
+	if OS.has_feature("mobile") and window.x > 0 and window.y > 0 and safe.size.x > 0 and safe.size.y > 0:
+		var k := view / Vector2(window)
+		edges = Vector4(maxf(0.0, safe.position.x * k.x), maxf(0.0, safe.position.y * k.y), maxf(0.0, (window.x - safe.end.x) * k.x), maxf(0.0, (window.y - safe.end.y) * k.y))
+	return Rect2(edges.x, edges.y, view.x - edges.x - edges.z, view.y - edges.y - edges.w)

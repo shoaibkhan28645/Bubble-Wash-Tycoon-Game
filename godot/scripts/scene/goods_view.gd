@@ -43,7 +43,7 @@ func _init(rules: RoadsideRules, labels: WorldLabels) -> void:
 		mm.visible_instance_count = 0
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = mm
-		node.material_override = Kit.toy
+		node.material_override = Kit.toy_in_front
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.custom_aabb = AABB(Vector3(-60, 0, -60), Vector3(120, 8, 120))
 		node.visible = false
