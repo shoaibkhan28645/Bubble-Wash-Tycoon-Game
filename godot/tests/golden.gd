@@ -198,6 +198,35 @@ func _rank_for(a: Array) -> Variant:
 	return {"id": Career.rank_for(a[0]).id, "walk": Career.rank_perk(state, "walk"), "slots": Career.rank_perk(state, "contractSlots")}
 
 
+func _next_rank(a: Array) -> Variant:
+	var state := GameState.new()
+	state.counts["bestNetWorth"] = a[0]
+	var next := Career.next_rank(state)
+	return null if next.is_empty() else [next.rank.id, next.progress]
+
+
+func _stop_status(a: Array) -> Variant:
+	var state := GameState.new()
+	state.current_town = a[0]
+	for id in a[1]:
+		state.towns[id] = {}
+	var out := []
+	for stop: Dictionary in Data.journey:
+		out.append([Empire.stop_status(stop, state, a[2].has(stop.id), a[3].has(stop.id)), Empire.previous_stop(stop).get("id", "")])
+	return out
+
+
+func _item_for(a: Array) -> Variant:
+	var state := GameState.new()
+	state.current_town = a[0]
+	state.wardrobe.owned.assign(a[2])
+	state.wardrobe.equipped = a[3]
+	state.gems = a[4]
+	state.wardrobe.featured = {"date": "2026-12-09", "ids": [], "sale": a[5]}
+	var found := Suggestions.item_for(state, a[1], "2026-12-09")
+	return null if found.is_empty() else [found.item.id, found.offer]
+
+
 func _town_value(a: Array) -> Variant:
 	return Career.town_value("roadside", Data.pads, a[0])
 

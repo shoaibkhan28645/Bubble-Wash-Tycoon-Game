@@ -164,6 +164,10 @@ func _ready() -> void:
 		joystick.reset()
 		sounds.play("click")
 		hud.shop.open()
+	hud.daily.on_boost = func(kind: String) -> void:
+		joystick.reset()
+		sounds.play("click")
+		hud.shop.offer_boost(kind)
 	hud.visible = not (test_run and args.has("--no-hud"))
 	add_child(sounds)
 
@@ -812,6 +816,11 @@ func _show_cars(dt: float) -> void:
 			(_cars[car].view as CarView).visible = false
 
 
+## Seconds until the next story card may open.
+const CARD_GAP_SECONDS := 1.5
+var _card_wait := 0.0
+
+
 ## The town's story on cards, the rules' toasts, and whether a card or panel is open (rush jobs wait meanwhile).
 func _show_story() -> void:
 	for text in rules.toasts:
@@ -821,15 +830,32 @@ func _show_story() -> void:
 		rules.job_intro = false
 		var mentor: Dictionary = Data.story.mentor
 		hud.toast("%s %s: Someone needs a hand! Follow the glowing ring: quick jobs like this pay extra cash." % [mentor.icon, mentor.name])
+	if rules.map_asked:
+		rules.map_asked = false
+		# (Playing itself, nobody's looking at it.)
+		if _autopilot == null:
+			hud.empire.open()
+	if not rules.nudge.is_empty():
+		var nudge := rules.nudge
+		rules.nudge = {}
+		hud.suggest(nudge.text, func() -> void:
+			joystick.reset()
+			sounds.play("click")
+			hud.shop.open(nudge.tab, nudge.item))
 	if rules.content_ended:
 		rules.content_ended = false
 		hud.end_card()
 	var news := rules.story.news
 	var front: Dictionary = news[0] if not news.is_empty() else {}
+	# (Never over the shop or another card, and a moment after the last one closed: src/core/press.ts.)
+	if hud.panel_open():
+		_card_wait = CARD_GAP_SECONDS if not hud.card_item.is_empty() else maxf(_card_wait, 0.0)
+	else:
+		_card_wait = maxf(0.0, _card_wait - get_process_delta_time())
 	if not is_same(front, hud.card_item):
 		if front.is_empty():
 			hud.hide_card()
-		else:
+		elif not hud.panel_open() and _card_wait <= 0.0:
 			hud.story_card(front, Data.story)
 	# The free starter pick, after a story card (the autopilot may pick it itself).
 	if not rules.starter_offer.is_empty() and hud.starter_offer.is_empty() and front.is_empty():

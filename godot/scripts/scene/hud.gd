@@ -1,7 +1,7 @@
 class_name Hud
 extends Control
-## The interface over the lot: the cash and star counters at the top (src/ui/hud.ts; cash counts up smoothly as it
-## arrives), a settings button with the picture settings, the frame rate and a "play itself" switch for testing,
+## The interface over the lot: the cash, star and gem counters and the hero's rank at the top (src/ui/hud.ts; cash
+## counts up smoothly as it arrives; the gems open the shop, the rank the empire map), a settings button with the picture settings, the frame rate and a "play itself" switch for testing,
 ## the end of the content's card (src/ui/endScreen.ts), the welcome-back card (src/ui/welcomeBack.ts: what the crew
 ## earned while the player was away, already banked), the town story's cards (src/core/press.ts), and short toasts.
 ## It fits a phone held upright or sideways.
@@ -10,6 +10,20 @@ var _state: GameState
 var _look: Look
 var _cash: Label
 var _stars: Label
+var _gems: Label
+var _gem_pill: PanelContainer
+## Something new in the shop that the gems would buy.
+var _gem_dot: Panel
+var _chip := RankChip.new()
+var _chip_in := 0.0
+## The hero's towns, opened from the rank (and once by the story).
+var empire: EmpireMap
+## A suggestion on screen (a tap on it opens the shop): its button, words, seconds left, and what a tap does.
+var _nudge: Button
+var _nudge_words: Label
+var _nudge_seconds := 0.0
+var _nudge_tap: Callable
+const NUDGE_SECONDS := 9.0
 var _shown_cash := 0.0
 var _gear: TextureButton
 var _panel: Sheet
@@ -46,7 +60,7 @@ var _card_headline: Label
 var _card_body: Label
 var _card_quote: Label
 var _card_button: Button
-## The cash counter and the rating, in the middle of the top.
+## The cash, the rating, the gems and the rank, in the middle of the top.
 var _top_row: HBoxContainer
 var _toast: Label
 var _toast_seconds := 0.0
@@ -88,12 +102,16 @@ func _init(state: GameState, look: Look) -> void:
 	_build_end()
 	_build_welcome()
 	_build_card()
+	_build_nudge()
 	_build_toast()
 	_build_starter()
 	_build_board()
+	empire = EmpireMap.new(state)
+	sheets.add_child(empire)
 	add_child(upgrades)
 	goals = GoalsView.new(state, sheets)
 	goals.beside = _top_row
+	goals.changed.connect(place_top)
 	add_child(goals)
 	add_child(sheets)
 
@@ -106,6 +124,10 @@ func blocks(at: Vector2) -> bool:
 	if sheets.is_open() or shop_open():
 		return true
 	if upgrades.visible and upgrades.get_global_rect().has_point(at):
+		return true
+	if _chip.get_global_rect().grow(4).has_point(at) or (_gems_open() and _gem_pill.get_global_rect().grow(4).has_point(at)):
+		return true
+	if _nudge.visible and _nudge.get_global_rect().grow(4).has_point(at):
 		return true
 	return goals.blocks(at) or (daily != null and daily.blocks(at))
 
@@ -146,6 +168,15 @@ func update(dt: float) -> void:
 		_shown_cash = cash
 	_cash.text = Economy.format_cash(_shown_cash)
 	_stars.text = "%.1f" % _state.stars
+	_gems.text = str(int(_state.gems))
+	_gem_dot.visible = daily != null and daily.shop_new
+	_chip_in -= dt
+	if _chip_in <= 0.0:
+		_chip_in = 1.0
+		_chip.show_rank(_state)
+	if _nudge.visible:
+		_nudge_seconds -= dt
+		_nudge.visible = _nudge_seconds > 0.0 and not panel_open()
 	_frames += 1
 	_frame_time += dt
 	_seconds += dt
@@ -191,14 +222,62 @@ func _build_top() -> void:
 	star_row.add_child(_stars)
 	star_pill.add_child(star_row)
 	row.add_child(star_pill)
+	_gem_pill = _pill(6, 12)
+	var gem_row := HBoxContainer.new()
+	gem_row.add_theme_constant_override("separation", int(4 * px))
+	gem_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gem_row.add_child(Icons.rect("gem", 24))
+	_gems = UiTheme.label("0", 19, UiTheme.NAVY)
+	gem_row.add_child(_gems)
+	_gem_pill.add_child(gem_row)
+	_gem_pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	_gem_pill.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton and not e.pressed and _gems_open():
+			daily.on_shop.call())
+	# (The dot sits on the pill's corner: a plain control between them, which the pill doesn't lay out.)
+	var corner := Control.new()
+	corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_gem_dot = Panel.new()
+	_gem_dot.add_theme_stylebox_override("panel", UiTheme.panel(UiTheme.PINK, 8, 2, 0, Color.WHITE))
+	_gem_dot.size = Vector2(15, 15) * px
+	_gem_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_gem_dot.visible = false
+	corner.add_child(_gem_dot)
+	_gem_pill.add_child(corner)
+	corner.resized.connect(func() -> void: _gem_dot.position = Vector2(corner.size.x + 4 * px, -6 * px))
+	row.add_child(_gem_pill)
+	_chip.pressed.connect(func() -> void: empire.open())
+	row.add_child(_chip)
 	add_child(row)
-	# In the middle of the top, whatever its width.
-	var place := func() -> void:
-		var clear := UiTheme.clear_area(size)
-		row.position = Vector2((size.x - row.size.x) / 2, clear.position.y + 10 * px)
-	row.resized.connect(place)
-	row.resized.connect(func() -> void: goals._place())
-	resized.connect(place)
+	row.resized.connect(place_top)
+	resized.connect(place_top)
+
+
+## The shop has opened for business: the gems are its button too.
+func _gems_open() -> bool:
+	return daily != null and daily.shop_out
+
+
+## The counters across the top: in the middle, a little smaller if the screen's narrower than they are; held sideways,
+## to the right of the goals bar and left of the settings button.
+func place_top() -> void:
+	var px := UiTheme.PX
+	var clear := UiTheme.clear_area(size)
+	var upright := size.y >= size.x
+	# (The banknote sticks out on the left.)
+	var out := 12.0 * px
+	var wide := _top_row.size.x + out
+	var k := minf(1.0, (clear.size.x - 14.0 * px) / wide)
+	_top_row.scale = Vector2.ONE * k
+	var x := clear.position.x + (clear.size.x - wide * k) / 2.0
+	if not upright:
+		var right := clear.end.x - 56.0 * px - wide * k
+		x = clampf(x, minf(clear.position.x + goals.natural_width() + 20.0 * px, right), right)
+	_top_row.position = Vector2(x + out * k, clear.position.y + 10.0 * px)
+	goals.place()
+	if _gear != null:
+		# Upright, the counters take the whole top: the settings are at the bottom left, clear of the thumb.
+		_gear.position = Vector2(clear.position.x + 10.0 * px, clear.end.y - 50.0 * px) if upright else Vector2(clear.end.x - 50.0 * px, clear.position.y + 10.0 * px)
 
 
 ## A white pill with an ink rim, `left`/`right` CSS px of padding, 40 px tall.
@@ -223,9 +302,6 @@ func _build_settings() -> void:
 	_gear.custom_minimum_size = Vector2.ONE * 40 * px
 	_gear.size = Vector2.ONE * 40 * px
 	add_child(_gear)
-	resized.connect(func() -> void:
-		var clear := UiTheme.clear_area(size)
-		_gear.position = Vector2(clear.end.x - 50 * px, clear.position.y + 10 * px))
 	_panel = Sheet.new("Settings", "", 260)
 	_panel.dims = false
 	_fps = UiTheme.label("", 13, UiTheme.SOFT, false)
@@ -491,6 +567,46 @@ func _fill_board() -> void:
 		lines.add_child(foot)
 
 
+## A suggestion the player can tap (it opens the shop on what it's about), low on the screen, gone after a few seconds.
+func suggest(text: String, on_tap: Callable) -> void:
+	_nudge_tap = on_tap
+	_nudge_seconds = NUDGE_SECONDS
+	_nudge_words.text = text + " ›"
+	_nudge.visible = true
+	_place_nudge()
+
+
+func _build_nudge() -> void:
+	var px := UiTheme.PX
+	_nudge = Button.new()
+	_nudge.focus_mode = Control.FOCUS_NONE
+	for st in ["normal", "hover", "focus"]:
+		_nudge.add_theme_stylebox_override(st, UiTheme.panel(Color("#e1f6ea"), 18, 3, 4))
+	_nudge.add_theme_stylebox_override("pressed", UiTheme.panel(Color("#e1f6ea"), 18, 3, 2))
+	_nudge_words = UiTheme.label("", 16, UiTheme.NAVY)
+	_nudge_words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_nudge_words.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_nudge_words.offset_left = 16 * px
+	_nudge_words.offset_right = -16 * px
+	_nudge.add_child(_nudge_words)
+	_nudge.pressed.connect(func() -> void:
+		_nudge.visible = false
+		_nudge_tap.call())
+	_nudge.visible = false
+	add_child(_nudge)
+	resized.connect(_place_nudge)
+
+
+## As wide as its words, up to the screen (then they wrap): above the joystick's reach upright, at the foot sideways.
+func _place_nudge() -> void:
+	var px := UiTheme.PX
+	var clear := UiTheme.clear_area(size)
+	var words := minf(UiTheme.width(_nudge_words.text, 16) * px + 4.0, minf(clear.size.x, 420.0 * px) - 78.0 * px)
+	var high := UiTheme.display.get_multiline_string_size(_nudge_words.text, HORIZONTAL_ALIGNMENT_CENTER, words, int(16 * px)).y
+	_nudge.size = Vector2(words + 38.0 * px, high + 20.0 * px)
+	_nudge.position = Vector2(clear.get_center().x - _nudge.size.x / 2.0, clear.end.y - _nudge.size.y - (150.0 if size.y >= size.x else 16.0) * px)
+
+
 func _build_toast() -> void:
 	_toast = UiTheme.label("", 16, Color.WHITE, true, 3.0)
 	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -523,6 +639,7 @@ func add_shop(view: ShopView) -> void:
 
 ## Shows the panels once (the loading screen covers them), so their first showing doesn't stall a frame.
 func warm(on: bool) -> void:
+	_nudge.visible = on
 	sheets.warm(on)
 	_toast.visible = on
 	upgrades.visible = on

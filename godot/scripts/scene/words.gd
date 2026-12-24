@@ -78,6 +78,12 @@ static func clock(seconds: float) -> String:
 	return "%d:%02d" % [s / 60, s % 60]
 
 
+## The same, short enough for a badge ("1h05" from an hour).
+static func short_clock(seconds: float) -> String:
+	var s := maxi(0, ceili(seconds))
+	return "%dh%02d" % [s / 3600, (s / 60) % 60] if s >= 3600 else "%d:%02d" % [s / 60, s % 60]
+
+
 ## A daily mission ("Wash 30 cars", "Earn $5.2K").
 static func mission_text(id: String, goal: float) -> String:
 	return str(TEXT.get("m_" + id, id)).replace("{n}", str(int(goal))).replace("{cash}", Economy.format_cash(goal))

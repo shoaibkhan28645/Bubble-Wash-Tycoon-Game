@@ -13,6 +13,11 @@ var _pads: PadSystem
 ## Seconds into the visit, and when the convoy may be called again.
 var _clock := 0.0
 var _convoy_at := 0.0
+## The refill's button stays up this long after a station runs dry, so it doesn't vanish under a finger.
+const REFILL_LINGER_SECONDS := 4.0
+const REFILL_CHECK_SECONDS := 0.25
+var _refill_until := 0.0
+var _refill_check := 0.0
 
 
 func _init(state: GameState, arrivals: Arrivals, supplies: Supplies, pads: PadSystem) -> void:
@@ -24,6 +29,26 @@ func _init(state: GameState, arrivals: Arrivals, supplies: Supplies, pads: PadSy
 
 func update(dt: float) -> void:
 	_clock += dt
+	_refill_check -= dt
+	if _refill_check <= 0.0:
+		_refill_check = REFILL_CHECK_SECONDS
+		if _supplies.any_empty():
+			_refill_until = _clock + REFILL_LINGER_SECONDS
+
+
+## Whether its button shows beside the game (src/ui/sideBar.ts): the speed boost and the convoy always, the others
+## only when there's something for them to do.
+func wanted(kind: String) -> bool:
+	if kind == "speed" and _state.boost_seconds > 0.0:
+		return true
+	if not out(kind):
+		return false
+	match kind:
+		"refill":
+			return _clock < _refill_until
+		"build", "finish":
+			return ready(kind)
+	return true
 
 
 ## Whether the shop lists it yet.

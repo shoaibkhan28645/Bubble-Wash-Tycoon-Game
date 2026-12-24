@@ -13,7 +13,9 @@ var _fill: ColorRect
 var _track: Control
 var _dialog: Sheet
 var _sheets: Sheet.Layer
-## The cash counter: on a screen held sideways the bar has the room up to it.
+## Its words changed (and so how wide it would like to be).
+signal changed
+## The counters: on a screen held sideways the bar has the room up to them.
 var beside: Control
 var _stars: Label
 var _list: VBoxContainer
@@ -30,7 +32,7 @@ func _init(state: GameState, sheets: Sheet.Layer) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_build_bar()
 	_build_dialog()
-	resized.connect(_place)
+	resized.connect(place)
 
 
 ## "Open the Mini-Mart", "Serve 40 combos"… (a goal with no words of its own: "Build" and its pad's name).
@@ -62,7 +64,10 @@ func update(dt: float) -> void:
 		_bar_box.bg_color = UiTheme.SUN if _hot else UiTheme.PINK
 		_text.add_theme_color_override("font_color", UiTheme.NAVY if _hot else Color.WHITE)
 		_fill.anchor_right = float(s.done) / maxf(1.0, s.total)
-		_place()
+		place()
+		# (Held sideways, the counters stand beside it.)
+		if beside != null:
+			changed.emit()
 	# The waiting reward pulses (1.1 s).
 	_time += dt
 	_bar.pivot_offset = _bar.size / 2
@@ -196,18 +201,20 @@ func _fill_list() -> void:
 		_list.add_child(row)
 
 
+## How wide all its words are (screen units; 0 while it's hidden).
+func natural_width() -> float:
+	return _bar.get_combined_minimum_size().x + UiTheme.width(_text.text, 15) * UiTheme.PX + 4.0 if _bar.visible else 0.0
+
+
 ## The bar under the cash counter on the left (at the top in landscape, up to it).
-func _place() -> void:
+func place() -> void:
 	var px := UiTheme.PX
 	var landscape := size.x > size.y
 	var clear := UiTheme.clear_area(size)
 	var top := clear.position.y + (10.0 if landscape else 64.0) * px
-	var max_width := maxf(120 * px, (size.x - beside.size.x) / 2 - clear.position.x - 34 * px) if landscape else size.x - 96 * px
+	var max_width := maxf(120 * px, beside.position.x - clear.position.x - 30 * px) if landscape else size.x - 96 * px
 	# As wide as its words, up to max_width (then they end in "…").
-	var font := _text.get_theme_font("font")
-	var words := font.get_string_size(_text.text, HORIZONTAL_ALIGNMENT_LEFT, -1, _text.get_theme_font_size("font_size")).x
-	var rest := _bar.get_combined_minimum_size()
-	_bar.size = Vector2(minf(rest.x + words + 2.0, max_width), rest.y)
+	_bar.size = Vector2(minf(natural_width(), max_width), _bar.get_combined_minimum_size().y)
 	_bar.position = Vector2(clear.position.x + 10 * px, top)
 
 

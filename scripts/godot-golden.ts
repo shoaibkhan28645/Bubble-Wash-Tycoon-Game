@@ -10,7 +10,9 @@ import { addProgress, carOfDay, claimable, claimCalendar, claimMission, daysToGi
 import * as wardrobe from '../src/systems/wardrobe';
 import { nextGift } from '../src/systems/wardrobe';
 import { perkValue } from '../src/systems/perks';
-import { rankFor, perk as rankPerk, townValue } from '../src/systems/career';
+import { nextRank, rankFor, perk as rankPerk, townValue } from '../src/systems/career';
+import { JOURNEY, previousStop, stopStatus } from '../src/systems/journey';
+import { itemFor } from '../src/systems/suggestions';
 import { claimContract, countTask, refreshBoard, tasksFor } from '../src/systems/contracts';
 import { checkGoals, goalProgress } from '../src/systems/townGoals';
 import { town, SHOP } from '../src/core/config';
@@ -423,6 +425,37 @@ for (const ends of [[], [5], [9, 3, 7], [4, 4]]) {
     add('perk_values', [w, kinds], out);
   }
   for (const worth of [0, 9999, 10000, 99999, 100000, 5e6]) add('rank_for', [worth], { id: rankFor(worth).id, walk: rankPerk({ ...newGame(), counts: { bestNetWorth: worth } }, 'walk'), slots: rankPerk({ ...newGame(), counts: { bestNetWorth: worth } }, 'contractSlots') });
+  for (const worth of [0, 1, 5000, 9999, 10000, 55000, 99999, 100000, 5e6]) {
+    const next = nextRank({ ...newGame(), counts: { bestNetWorth: worth } });
+    add('next_rank', [worth], next && [next.rank.id, next.progress]);
+  }
+  // The journey: where every town stands, whichever the hero's in, owns, has bought the land for, and this build has.
+  for (const here of ['roadside', 'willowbrook'])
+    for (const owned of [[], ['roadside'], ['willowbrook', 'starlight']])
+      for (const exists of [['roadside'], ['roadside', 'willowbrook', 'starlight']])
+        for (const land of [[], ['willowbrook'], ['starlight', 'skyport']]) {
+          const g = newGame();
+          g.currentTown = here;
+          for (const id of owned) g.towns[id] = {} as never;
+          add('stop_status', [here, owned, exists, land], JOURNEY.map((s) => [stopStatus(s, g, (id) => exists.includes(id), land.includes(s.id)), previousStop(s)?.id ?? '']));
+        }
+  // What to suggest wearing for a perk: owned, bought, saved up for, or nothing.
+  const worn = [...SHOP.outfits, ...SHOP.hats, ...SHOP.trails, ...SHOP.brands].map((i) => i.id);
+  for (const here of ['roadside', 'willowbrook', 'skyport'])
+    for (const kind of ['carry', 'patience', 'walk', 'tips'] as const)
+      for (let i = 0; i < 12; i++) {
+        const g = newGame();
+        g.currentTown = here;
+        g.wardrobe.owned = i < 4 ? [] : worn.filter((_, j) => (j * 5 + i) % 4 === 0);
+        const pick = (list: { id: string }[], k: number) => list.map((x) => x.id).filter((id) => g.wardrobe.owned.includes(id))[k % 2];
+        const on = i % 2 ? { outfit: pick(SHOP.outfits, i), hat: pick(SHOP.hats, i + 1), trail: pick(SHOP.trails, i) } : {};
+        g.wardrobe.equipped = Object.fromEntries(Object.entries(on).filter(([, id]) => id)) as never;
+        g.gems = [0, 60, 150, 5000][i % 4]!;
+        const sale = worn[(i * 7) % worn.length]!;
+        g.wardrobe.featured = { date: '2026-12-09', ids: [], sale };
+        const found = itemFor(g, kind, '2026-12-09');
+        add('item_for', [here, kind, g.wardrobe.owned, g.wardrobe.equipped, g.gems, sale], found && [found.item.id, found.offer]);
+      }
   const roadside = town();
   for (let i = 0; i < 8; i++) {
     const unlocked = roadside.pads.slice(0, 2 + i * 3).map((p) => p.id);

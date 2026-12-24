@@ -69,6 +69,13 @@ hero (`CloseUp`) and draws it only as big as the shop's window; a tab with no wi
 puts what's worn on the hero, the staff's polos and the lot, in the shop and out of it. The gem boosts are in
 `scripts/rules/boosts.gd`. Gems only for now: the ads that also pay for them come with the Android services.
 
+## Suggestions, the rank and the map
+
+`Suggestions` (`scripts/rules/suggestions.gd`) points to the shop when it would help (hands full, customers leaving, a
+set one thing short), at most every two minutes. The hero's rank sits beside the gems and opens the empire map
+(`EmpireMap`): `Empire.TOWNS` lists the towns this version has; the rest show as locked or coming soon. The buttons
+down the right edge (`DailyView`) come and go as in the web's `src/ui/sideBar.ts`.
+
 ## Tests
 
 `npm run godot:test` checks the GDScript rules against the web game's (golden cases written by

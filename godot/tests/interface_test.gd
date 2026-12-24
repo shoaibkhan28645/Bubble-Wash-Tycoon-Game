@@ -45,8 +45,24 @@ func _init() -> void:
 			_steps.append(func() -> void: _check_shop(size, tab[0]))
 		_steps.append(func() -> void:
 			_hud().shop.close()
+			# (No story cards or starter pick, which come with time played, over what's tested next.)
+			_game.state.play_seconds = _played
 			_game.set_process(true))
 	_steps.append(_buy)
+	_steps.append(_check_top)
+	_steps.append(_check_nudge)
+	_steps.append(_card_waits)
+	_steps.append(func() -> void:
+		_expect(_hud().card_item.is_empty() and _hud().shop.visible, "a story card waits while the shop is open")
+		_hud().shop.close())
+	_steps.append(func() -> void: pass)
+	_steps.append(func() -> void:
+		_expect(not _hud().card_item.is_empty() and _hud()._card.visible, "it opens once the shop is closed")
+		_press_back())
+	_steps.append(func() -> void: pass)
+	_steps.append(func() -> void:
+		_expect(_hud().empire.visible, "the story's map opens after its card")
+		_press_back())
 	_steps.append(_open_two)
 	_steps.append(_check_back)
 	_steps.append(func() -> void: _game.rules._on_built("truck"))
@@ -108,7 +124,7 @@ func _check_fits(size: Vector2i) -> void:
 	var clear := UiTheme.clear_area(_hud().size).grow(0.5)
 	for sheet in _hud().sheets.opened():
 		_expect(clear.encloses(sheet.get_rect()), "%s: a pop-up doesn't fit: %s in %s" % [size, sheet.get_rect(), clear])
-	_expect(_hud().sheets.opened().size() == 10, "%s: %d pop-ups, not 10" % [size, _hud().sheets.opened().size()])
+	_expect(_hud().sheets.opened().size() == 11, "%s: %d pop-ups, not 11" % [size, _hud().sheets.opened().size()])
 
 
 ## Things owned, worn and kept as a loadout, for the fullest shop there is.
@@ -157,6 +173,64 @@ func _buy() -> void:
 	state.gems = gems
 	# (No starter pick is offered so early.)
 	state.play_seconds = _played
+
+
+## The rank opens the map and the gems the shop; the counters, the settings button and the side buttons are all on the
+## screen, clear of each other, with everything out at once.
+func _check_top() -> void:
+	var hud := _hud()
+	hud._chip.pressed.emit()
+	_expect(hud.empire.visible and hud.empire._list.get_child_count() == Data.journey.size(), "the rank opens the map")
+	hud.empire.close()
+	var tap := InputEventMouseButton.new()
+	tap.pressed = false
+	hud.daily.shop_out = true
+	hud._gem_pill.gui_input.emit(tap)
+	_expect(hud.shop.visible, "the gems open the shop")
+	hud.shop.close()
+	var state: GameState = _game.state
+	state.gems = 12500
+	state.building["truck"] = {"endsAt": WallClock.now_ms() + 4000000.0, "halved": false}
+	# (The pads that open the calendar, the shop and the convoy, for as long as this takes.)
+	state.unlocked.append_array(["attendant", "dryer"])
+	_game.rules.hero_carry.push("soap")
+	_game.rules.boosts.update(1.0)
+	state.play_seconds = 5000.0
+	var clear := UiTheme.clear_area(hud.size).grow(0.5)
+	hud.update(0.1)
+	var parts := {"counters": hud._top_row.get_global_rect(), "settings": hud._gear.get_global_rect(), "goals": hud.goals._bar.get_global_rect()}
+	for action: String in hud.daily._buttons:
+		var b: Button = hud.daily._buttons[action].button
+		if b.visible:
+			parts[action] = Rect2(b.global_position, b.size * b.get_global_transform().get_scale())
+	_expect(parts.size() == 10, "the side buttons are out (%s)" % ", ".join(parts.keys()))
+	for a: String in parts:
+		_expect(clear.encloses(parts[a]), "%s doesn't fit: %s in %s" % [a, parts[a], clear])
+		for b: String in parts:
+			_expect(a >= b or not (parts[a] as Rect2).grow(-1.0).intersects(parts[b]), "%s and %s overlap: %s, %s" % [a, b, parts[a], parts[b]])
+	hud.daily._buttons.discard.button.pressed.emit()
+	_expect(_game.rules.hero_carry.stack.is_empty(), "what the hero carries is put down")
+	state.building.erase("truck")
+	state.unlocked.erase("attendant")
+	state.unlocked.erase("dryer")
+	state.play_seconds = _played
+
+
+## A suggestion opens the shop on what it's about.
+func _check_nudge() -> void:
+	_game.rules.nudge = {"kind": "carry", "text": "Hands full?", "item": "royal", "tab": "outfit"}
+	_game._show_story()
+	_expect(_hud()._nudge.visible and _hud().blocks(_hud()._nudge.get_global_rect().get_center()), "a suggestion shows, and takes its tap")
+	_hud()._nudge.pressed.emit()
+	_expect(_hud().shop.visible and _hud().shop._picked == "royal" and not _hud()._nudge.visible, "it opens the shop on its item")
+	_hud().shop.close()
+
+
+## A story card that comes while the shop is open.
+func _card_waits() -> void:
+	_hud().shop.open()
+	_game._card_wait = 0.0
+	_game.rules.story.news.append({"beat": {"headline": "A card"}, "close": func() -> void: _game.rules.map_asked = true})
 
 
 func _open_two() -> void:

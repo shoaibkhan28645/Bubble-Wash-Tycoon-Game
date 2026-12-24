@@ -1164,7 +1164,7 @@ func _fill_boosts() -> void:
 			continue
 		var gems := _rules.boosts.gems(kind)
 		var words := _boost_words(kind)
-		var use := _use_button("💎 %d" % gems if gems > 0 else "💎", func() -> void: _offer_boost(kind), not _rules.boosts.ready(kind))
+		var use := _use_button("💎 %d" % gems if gems > 0 else "💎", func() -> void: offer_boost(kind), not _rules.boosts.ready(kind))
 		var what := _add_card(_disc(BOOST_ICONS[kind]), words[0], words[2] if words[2] != "" else words[1], use)
 		if words[2] != "":
 			what.add_theme_color_override("font_color", Color("#12858b"))
@@ -1227,7 +1227,7 @@ func _build_offer(sheets: Sheet.Layer) -> void:
 
 
 ## Closes the shop and asks before spending the gems (the boost shows in the town).
-func _offer_boost(kind: String) -> void:
+func offer_boost(kind: String) -> void:
 	if not _rules.boosts.ready(kind):
 		return
 	close()

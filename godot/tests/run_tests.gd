@@ -27,6 +27,7 @@ func _init() -> void:
 	failures.append_array(_saves())
 	failures.append_array(_drivers())
 	failures.append_array(_shop())
+	failures.append_array(_suggestions())
 	failures.append_array(_passing())
 	for f in failures:
 		printerr("FAIL ", f)
@@ -87,6 +88,53 @@ func _slice() -> Array[String]:
 		failures.append("slice: stars fell to %.2f" % state.stars)
 	if not state.has_flag("washed") or not state.has_flag("collected"):
 		failures.append("slice: the tutorial's first steps never happened")
+	return failures
+
+
+## Suggestions in play: only once the game's calm and past its first moments, one of each kind, two minutes apart.
+func _suggestions() -> Array[String]:
+	var failures: Array[String] = []
+	var expect := func(ok: bool, what: String) -> void:
+		if not ok:
+			failures.append("suggestions: " + what)
+	var state := GameState.new()
+	for pad in Data.pads.slice(0, 9):
+		state.unlocked.append(pad.id)
+	state.gems = 0
+	var tips := Suggestions.new(state)
+	# Plays on for `seconds`: [when (s from here), kind] of each one that comes.
+	var play := func(seconds: float, full: bool, free := true) -> Array:
+		var came := []
+		for i in roundi(seconds * 10.0):
+			var tip := tips.update(0.1, full, free, "2026-12-09")
+			if not tip.is_empty():
+				came.append([snappedf(i / 10.0, 1.0), tip.kind])
+		return came
+	expect.call(play.call(44.0, true) == [], "none in the first moments")
+	expect.call(play.call(20.0, true, false) == [], "none over a card")
+	var first: Array = play.call(5.0, true)
+	expect.call(first.size() == 1 and first[0][1] == "carry", "hands full: something that carries more (%s)" % [first])
+	tips.lost_customer()
+	tips.lost_customer()
+	expect.call(play.call(85.0, true) == [], "not two within two minutes")
+	tips.lost_customer()
+	tips.lost_customer()
+	var second: Array = play.call(60.0, true)
+	expect.call(second.size() == 1 and second[0][1] == "lost" and second[0][0] >= 30.0, "customers leaving: something that makes them wait (%s)" % [second])
+	# A set one thing short that the gems buy.
+	var crew: Dictionary = Data.shop.sets[0]
+	for id: String in crew.items.slice(0, -1):
+		state.wardrobe.owned.append(id)
+	for id: String in crew.items:
+		if Wardrobe.for_sale(Wardrobe.items[id]):
+			state.wardrobe.owned.erase(id)
+			state.wardrobe.owned.append_array(crew.items.filter(func(other: String) -> bool: return other != id and not state.wardrobe.owned.has(other)))
+			break
+	state.gems = 5000
+	var rest: Array = play.call(400.0, false)
+	expect.call(rest.map(func(r: Array) -> String: return r[1]).has("set"), "a set one thing short (%s)" % [rest])
+	expect.call(play.call(400.0, true) == [], "each kind once a visit")
+	print("suggestions: %d failed" % failures.size())
 	return failures
 
 

@@ -120,6 +120,11 @@ var goals_open := false
 var content_ended := false
 ## The mentor should say what rush jobs are (the very first one offered): the scene shows it and clears this.
 var job_intro := false
+## The story shows the towns to come: the scene opens the empire map and clears this.
+var map_asked := false
+## A suggestion to show ({"kind", "text", "item", "tab"}: a tap opens the shop on the item), or {}: the scene clears it.
+var nudge := {}
+var suggestions: Suggestions
 ## Rush job pay so far this session.
 var jobs_paid := 0.0
 ## What was paid this session, by kind ("hand", "staff", "bonus": the VIP and the Car of the Day, "snack"): the tests
@@ -199,7 +204,11 @@ func _init(game_state: GameState, slice_only := true, rand: Callable = randf) ->
 	# Mabel's gift: double-speed washing (the ad boost's) while it lasts.
 	story = Story.new(Data.town_id, Data.story, state, traffic.arrivals, flag, func(seconds: float) -> void:
 		state.boost_seconds = maxf(state.boost_seconds, seconds)
-		save_asked = true)
+		save_asked = true,
+		func() -> void: map_asked = true,
+		func() -> bool: return jobs.active() != null)
+	suggestions = Suggestions.new(state)
+	traffic.till.on_angry = suggestions.lost_customer
 	for id in state.unlocked:
 		_add_built(id, false)
 	# Builds the free first bay before the first frame.
@@ -320,6 +329,9 @@ func _update_town(dt: float) -> void:
 		_calendar_checked = true
 		calendar_offer = Daily.calendar_ready(state, _today) and not Guide.tutorial_active(state)
 	_calm = 0.0 if _something_open() or on_board else _calm + dt
+	var suggestion := suggestions.update(dt, hero_carry.full(), not _something_open() and (_starter_offered or not Wardrobe.starter_due(state)), _today)
+	if not suggestion.is_empty():
+		nudge = suggestion
 	_earn_timer -= dt
 	if _earn_timer <= 0.0:
 		_earn_timer = EARN_CHECK_SECONDS
@@ -361,6 +373,17 @@ func pick_starter(id: String) -> void:
 		fx.sound("reward")
 		save_asked = true
 	starter_offer = []
+
+
+## Puts down everything on the hero's back: it goes back on the shelf, as far as there's room.
+func put_down() -> void:
+	var gone := hero_carry.clear()
+	if gone.is_empty():
+		return
+	for item in gone:
+		supplies.put_back(item)
+	fx.burst("smoke", Vector3(hero.position.x, 1.3, hero.position.y), 8, 1.6, 0.5)
+	fx.sound("drop")
 
 
 ## Hands over what's newly earned for the shop (a town finished, a rank, a ribbon, a whole set), with a cheer.

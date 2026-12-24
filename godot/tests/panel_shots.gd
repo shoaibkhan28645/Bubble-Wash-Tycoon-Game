@@ -52,7 +52,9 @@ func _panels() -> Dictionary:
 		"shop_elsewhere": func() -> void: _open_shop("decor", "goldjet"),
 		"shop_sets": func() -> void: _open_shop("sets"),
 		"shop_boosts": func() -> void: _open_shop("boosts"),
-		"offer": func() -> void: _hud().shop._offer_boost("speed"),
+		"offer": func() -> void: _hud().shop.offer_boost("speed"),
+		"map": func() -> void: _hud().empire.open(),
+		"play_all": _all_out,
 		"upgrades": func() -> void: _hud().upgrades.open("bay1", "Wash bay 1", func() -> Array[Dictionary]: return _game.rules.upgrades.rows("bay1"), func() -> float: return 900.0),
 	}
 
@@ -71,6 +73,19 @@ func _open_shop(tab: String, item := "") -> void:
 	state.play_seconds = 5000.0
 	Perks.changed()
 	_hud().shop.open(tab, item)
+
+
+## The town with everything out at once: every side button, a suggestion and a long gem count.
+func _all_out() -> void:
+	var state: GameState = _game.state
+	state.play_seconds = 5000.0
+	state.gems = 1250
+	state.supplies["bay1.soap"] = 0.0
+	state.building["truck"] = {"endsAt": WallClock.now_ms() + 4000000.0, "halved": false}
+	_game.rules.hero_carry.push("soap")
+	_game.rules.boosts.update(1.0)
+	_hud().suggest(Words.t("nudgeBuy", {"lead": Words.t("nudgeCarry"), "item": "Backpack Blue", "perk": "Carry +2", "gems": 120}), func() -> void: pass)
+	_hud().update(0.1)
 
 
 func _hud() -> Hud:

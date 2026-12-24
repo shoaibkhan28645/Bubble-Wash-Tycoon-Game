@@ -64,6 +64,16 @@ static func current_rank(state: GameState) -> Dictionary:
 	return rank_for(best_net_worth(state))
 
 
+## The next rank up and how far along the way to it (0..1): {"rank", "progress"}, or {} at the top.
+static func next_rank(state: GameState) -> Dictionary:
+	var now := current_rank(state)
+	var i: int = Data.ranks.find(now) + 1
+	if i >= Data.ranks.size():
+		return {}
+	var next: Dictionary = Data.ranks[i]
+	return {"rank": next, "progress": clampf((best_net_worth(state) - now.netWorth) / (next.netWorth - now.netWorth), 0.0, 1.0)}
+
+
 ## The flag that records a rank-up was celebrated.
 static func rank_flag(rank: Dictionary) -> String:
 	return "rank:" + rank.id
