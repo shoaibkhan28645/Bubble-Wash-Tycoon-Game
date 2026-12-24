@@ -76,7 +76,11 @@ var _offer_icon := CenterContainer.new()
 var _offer_title: Label
 var _offer_words: Label
 var _offer_yes: Button
-var _offer_kind := ""
+var _offer_ad: Button
+## What the offer that's open is about: {"reward", "gems", "earned"} (see `ask`).
+var _offered := {}
+## The ads that pay for a boost, by its kind (the web's reward ids, for the ad reports).
+const BOOST_REWARDS := {"speed": "speed-boost", "convoy": "vip-convoy", "refill": "instant-supply", "build": "halve-build", "finish": "finish-pad"}
 ## A phone held sideways: the close-up down the left side, everything a size smaller.
 var _wide := false
 ## How wide the shelves are (CSS px), and the size of the window last told to `on_view`.
@@ -988,6 +992,13 @@ func _fill_today() -> void:
 				_jump(item.id))
 			g.add_child(t)
 		_fill_row(g)
+	if _rules.ads.has_rewarded():
+		var left := Wardrobe.ad_gems_left(_state, _rules.today())
+		var gems := int(Data.ads.gemAd.gems)
+		var b := _use_button("📺 +%d 💎" % gems, func() -> void: watch("gems", func() -> void:
+			_rules.claim_ad_gems()
+			_changed()), left <= 0)
+		_add_card(_disc("gem"), Words.t("shopAdTitle", {"gems": gems}), Words.t("shopAdLeft", {"n": left}) if left > 0 else Words.t("shopAdDone"), b)
 	var gift := Wardrobe.next_gift(_state)
 	if not gift.is_empty():
 		var days := Daily.days_to_gift(_state, _rules.today())
@@ -1164,7 +1175,8 @@ func _fill_boosts() -> void:
 			continue
 		var gems := _rules.boosts.gems(kind)
 		var words := _boost_words(kind)
-		var use := _use_button("💎 %d" % gems if gems > 0 else "💎", func() -> void: offer_boost(kind), not _rules.boosts.ready(kind))
+		var ad := _boost_by_ad(kind)
+		var use := _use_button(("📺 / 💎 %d" % gems if ad else "💎 %d" % gems) if gems > 0 else "📺" if ad else "💎", func() -> void: offer_boost(kind), not _rules.boosts.ready(kind))
 		var what := _add_card(_disc(BOOST_ICONS[kind]), words[0], words[2] if words[2] != "" else words[1], use)
 		if words[2] != "":
 			what.add_theme_color_override("font_color", Color("#12858b"))
@@ -1176,7 +1188,7 @@ func _fill_boosts() -> void:
 				return
 			var now := _boost_words(kind)
 			what.text = now[2] if now[2] != "" else now[1])
-	_add_hint(Words.t("shopEarn"))
+	_add_hint((Words.t("boostsNote") + " " if _rules.ads.has_rewarded() else "") + Words.t("shopEarn"))
 	set_process(true)
 
 
@@ -1193,7 +1205,7 @@ func _boost_words(kind: String) -> Array:
 		"build":
 			if b.building() == "":
 				return [Words.t("boostBuild"), Words.t("boostBuildBody"), Words.t("boostNoBuild")]
-			return [Words.t("buildTitle", {"name": _pad_name(b.building())}), Words.t("buildBodyHalved", {"time": Words.clock(b.left(kind))}), ""]
+			return [Words.t("buildTitle", {"name": _pad_name(b.building())}), Words.t("buildBody" if _boost_by_ad(kind) else "buildBodyHalved", {"time": Words.clock(b.left(kind))}), ""]
 	return [Words.t("finishTitle"), Words.t("finishBody", {"pad": _rules.pads.current.get("name", "")}), "" if b.ready(kind) else Words.t("boostNoFinish")]
 
 
@@ -1213,12 +1225,17 @@ func _build_offer(sheets: Sheet.Layer) -> void:
 	_offer.body.add_child(_offer_title)
 	_offer_words = Sheet.text("", 14, UiTheme.SOFT, 260)
 	_offer.body.add_child(_offer_words)
-	_offer_yes = Sheet.button("", UiTheme.SUN)
+	_offer_ad = Sheet.button("📺 " + Words.t("watchAd"), UiTheme.SUN)
+	_offer_ad.pressed.connect(func() -> void:
+		_offer.close()
+		var offered := _offered
+		watch(offered.reward, func() -> void: offered.earned.call(true)))
+	_offer.foot.add_child(_offer_ad)
+	_offer_yes = Sheet.button("", UiTheme.PINK)
 	_offer_yes.pressed.connect(func() -> void:
 		_offer.close()
-		if _rules.boosts.use(_offer_kind):
-			_rules.fx.sound("reward")
-			_rules.save_asked = true)
+		if _state.gems >= _offered.gems:
+			_offered.earned.call(false))
 	_offer.foot.add_child(_offer_yes)
 	var no := Sheet.button(Words.t("notNow"))
 	no.pressed.connect(_offer.close)
@@ -1226,19 +1243,56 @@ func _build_offer(sheets: Sheet.Layer) -> void:
 	sheets.add_child(_offer)
 
 
-## Closes the shop and asks before spending the gems (the boost shows in the town).
+## Whether an ad can pay for a boost now (a building's wait is halved by one only once).
+func _boost_by_ad(kind: String) -> bool:
+	return _rules.ads.has_rewarded() and not (kind == "build" and _rules.boosts.halved())
+
+
+## Closes the shop and offers a boost for an ad or gems (it shows in the town).
 func offer_boost(kind: String) -> void:
 	if not _rules.boosts.ready(kind):
 		return
 	close()
-	_offer_kind = kind
+	var words := _boost_words(kind)
+	ask(BOOST_ICONS[kind], words[0], words[1], _rules.boosts.gems(kind), BOOST_REWARDS[kind], func(by_ad: bool) -> void:
+		if _rules.boosts.use(kind, by_ad):
+			_rules.fx.sound("reward")
+			_rules.save_asked = true, _boost_by_ad(kind))
+
+
+## The pay of a golden job again, for an ad or gems.
+func offer_double(pay: float) -> void:
+	var gems := int(Data.ads.jobDouble.gems)
+	ask("star", Words.t("jobDoubleTitle"), Words.t("jobDoubleBody", {"cash": Economy.format_cash(pay)}), gems, "double-job", func(by_ad: bool) -> void:
+		if not by_ad:
+			_state.gems -= gems
+		_rules.double_job(pay))
+
+
+## "Watch an ad, or pay gems, or not now" (src/ui/dialog.ts `offer`). `earned(by_ad)` runs if it's paid for: with
+## gems, it takes them itself.
+func ask(icon: String, title: String, words: String, gems: int, reward_id: String, earned: Callable, by_ad := true) -> void:
+	if _offer.visible or _rules.ads.busy:
+		return
+	_offered = {"reward": reward_id, "gems": gems, "earned": earned}
 	for old in _offer_icon.get_children():
 		_offer_icon.remove_child(old)
 		old.queue_free()
-	_offer_icon.add_child(Icons.rect(BOOST_ICONS[kind], 56))
-	var words := _boost_words(kind)
-	_offer_title.text = words[0]
-	_offer_words.text = words[1]
-	_offer_yes.text = "💎 %d" % _rules.boosts.gems(kind)
-	_offer_yes.disabled = _state.gems < _rules.boosts.gems(kind)
+	_offer_icon.add_child(Icons.rect(icon, 56))
+	_offer_title.text = title
+	_offer_words.text = words
+	_offer_ad.visible = by_ad and _rules.ads.has_rewarded()
+	_offer_yes.text = "💎 %d" % gems
+	_offer_yes.disabled = _state.gems < gems
 	_offer.open()
+
+
+## Plays an ad, then `rewarded()` if it was watched to the end; if there was none to watch, says so.
+func watch(reward_id: String, rewarded: Callable) -> void:
+	if _rules.ads.busy:
+		return
+	_rules.ads.rewarded(reward_id, func(watched: bool) -> void:
+		if watched:
+			rewarded.call()
+		else:
+			_rules.toasts.append(Words.t("adFailed")))

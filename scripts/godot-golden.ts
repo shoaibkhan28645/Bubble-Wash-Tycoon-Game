@@ -13,6 +13,7 @@ import { perkValue } from '../src/systems/perks';
 import { nextRank, rankFor, perk as rankPerk, townValue } from '../src/systems/career';
 import { JOURNEY, previousStop, stopStatus } from '../src/systems/journey';
 import { itemFor } from '../src/systems/suggestions';
+import { interstitialAllowed } from '../src/systems/ads';
 import { claimContract, countTask, refreshBoard, tasksFor } from '../src/systems/contracts';
 import { checkGoals, goalProgress } from '../src/systems/townGoals';
 import { town, SHOP } from '../src/core/config';
@@ -561,6 +562,11 @@ for (const text of ['', 'not json', '[1,2]', 'null', '"text"', '{"version":17}',
 
 // Offline earnings.
 const T0 = 1765000000000;
+// Full-screen ads: when one may play (no ad yet is null).
+for (const played of [0, 299, 300, 5000])
+  for (const session of [0, 59, 60, 400])
+    for (const since of [null, 0, 179, 180, 1000])
+      add('interstitial_allowed', [T0, since === null ? null : T0 - since * 1000, T0 - session * 1000, played], interstitialAllowed(T0, since === null ? Number.NEGATIVE_INFINITY : T0 - since * 1000, T0 - session * 1000, played));
 for (const rate of [0, -3, 45.5, 600, 9000]) {
   for (const away of [-60, 0, 30, 59.9, 60, 600, 1200, 5000, 1e6]) {
     for (const [manager, cap] of [[false, 0], [true, 0], [true, 2], [false, 9]] as const) add('offline_earnings', [rate, T0, T0 + away * 1000, manager, cap], offlineEarnings(rate, T0, T0 + away * 1000, TUNING.offline, manager, cap));

@@ -11,6 +11,7 @@ const TOO_MANY := 200
 var _game: Node
 var _frame := 0
 var _failures: Array[String] = []
+var _errors: Logger
 var _changes := {}
 var _steps: Array[Callable] = []
 var _at := 0
@@ -18,6 +19,7 @@ var _played := 0.0
 
 
 func _init() -> void:
+	_errors = load("res://tests/script_errors.gd").watch()
 	node_added.connect(func(node: Node) -> void:
 		if node is Control:
 			var id := node.get_instance_id()
@@ -51,6 +53,7 @@ func _init() -> void:
 	_steps.append(_buy)
 	_steps.append(_check_top)
 	_steps.append(_check_nudge)
+	_steps.append(_check_ads)
 	_steps.append(_card_waits)
 	_steps.append(func() -> void:
 		_expect(_hud().card_item.is_empty() and _hud().shop.visible, "a story card waits while the shop is open")
@@ -226,6 +229,49 @@ func _check_nudge() -> void:
 	_hud().shop.close()
 
 
+## Ads are offered only when something can show them; then each button plays one, and its reward comes.
+func _check_ads() -> void:
+	var hud := _hud()
+	var rules: RoadsideRules = _game.rules
+	var state: GameState = _game.state
+	var hidden := rules.ads.backend
+	hud.welcome_back({"cash": 100.0, "seconds": 900.0})
+	hud.shop.offer_boost("speed")
+	_expect(not hud._welcome_twice.visible and not hud.shop._offer_ad.visible, "no ads offered without an ad service")
+	hud.shop._offer.close()
+	hud._welcome.close()
+	var ads := Ads.Pretend.new()
+	rules.ads.backend = ads
+	var cash := state.cash
+	hud.welcome_back({"cash": 100.0, "seconds": 900.0})
+	_expect(hud._welcome_twice.visible, "the welcome-back cash can be doubled")
+	hud._welcome_twice.pressed.emit()
+	_expect(state.cash == cash + 100.0 and not hud._welcome.visible, "it's doubled")
+	state.unlocked.append_array(["attendant", "dryer"])
+	var gems := state.gems
+	hud.shop.offer_boost("speed")
+	_expect(hud.shop._offer_ad.visible, "a boost for an ad")
+	hud.shop._offer_ad.pressed.emit()
+	_expect(state.boost_seconds > 0.0 and state.gems == gems, "the boost comes, and costs no gems")
+	state.boost_seconds = 0.0
+	ads.works = false
+	hud.shop.offer_boost("speed")
+	hud.shop._offer_ad.pressed.emit()
+	_expect(state.boost_seconds == 0.0 and rules.toasts.has(Words.t("adFailed")), "no ad, no boost, and it says so")
+	rules.toasts.clear()
+	ads.works = true
+	state.gems = 100
+	hud.shop.offer_double(300.0)
+	hud.shop._offer_yes.pressed.emit()
+	_expect(state.gems == 100 - int(Data.ads.jobDouble.gems) and state.cash == cash + 400.0, "a golden job doubled for gems")
+	state.gems = gems
+	state.cash = cash
+	state.unlocked.erase("attendant")
+	state.unlocked.erase("dryer")
+	_expect(ads.asked == ["double-offline-cash", "speed-boost", "speed-boost"], "the ads asked for: %s" % [ads.asked])
+	rules.ads.backend = hidden
+
+
 ## A story card that comes while the shop is open.
 func _card_waits() -> void:
 	_hud().shop.open()
@@ -261,6 +307,7 @@ func _check_end() -> void:
 func _leave() -> void:
 	_press_back()
 	_expect(_hud()._toast.visible and _hud()._toast.text.contains("again"), "the first press asks")
+	_failures.append_array(_errors.found())
 	for failure in _failures:
 		print("FAIL: ", failure)
 	print("INTERFACE ", "PASS" if _failures.is_empty() else "FAIL")

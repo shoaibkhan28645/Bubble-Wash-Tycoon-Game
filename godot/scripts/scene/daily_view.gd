@@ -98,15 +98,18 @@ func update(dt: float) -> void:
 	var key := "%s|%s|%s|%d|%s|%s|%d" % [calendar_out, missions_out, waiting.calendar, waiting.missions, shop_out, shop_new, _rules.hero_carry.stack.size()]
 	for kind: String in BOOST_ICONS:
 		key += "|%d" % ceili(_rules.boosts.left(kind)) if _rules.boosts.wanted(kind) else "|-"
+	# What pays for a boost: an ad, or gems where there are none.
+	var pays := "📺" if _rules.ads.has_rewarded() else "💎"
+	key += pays
 	if key != _shown:
 		_shown = key
 		_show_button("calendar", calendar_out, "!" if waiting.calendar else "", waiting.calendar)
 		_show_button("shop", shop_out, "!" if shop_new else "", shop_new)
 		_show_button("missions", missions_out, str(waiting.missions) if waiting.missions > 0 else "", waiting.missions > 0)
 		for kind: String in BOOST_ICONS:
-			# The boosts' sign: the time left on one that's running, or what one costs (gems).
+			# The boosts' sign: the time left on one that's running, or what pays for one.
 			var left := _rules.boosts.left(kind)
-			_show_button(kind, _rules.boosts.wanted(kind), Words.short_clock(left) if left > 0.0 else "💎", kind == "speed" and left > 0.0)
+			_show_button(kind, _rules.boosts.wanted(kind), Words.short_clock(left) if left > 0.0 else pays, kind == "speed" and left > 0.0)
 		(_buttons.convoy.button as Button).modulate = Color(1, 1, 1, 0.75) if _rules.boosts.left("convoy") > 0.0 else Color.WHITE
 		var carried := _rules.hero_carry.stack.size()
 		_show_button("discard", carried > 0, str(carried), false)

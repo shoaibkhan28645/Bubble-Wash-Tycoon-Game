@@ -71,7 +71,14 @@ var _starter: Sheet
 var _starter_buttons: VBoxContainer
 ## The contracts board's pop-up: its slots, from `board_view()` {"slots", "now"}; `on_claim(i)` claims one.
 var board_view: Callable = func() -> Dictionary: return {"slots": [], "now": 0.0}
-var on_claim: Callable = func(_i: int) -> void: pass
+var on_claim: Callable = func(_i: int, _doubled: bool) -> void: pass
+## The welcome-back card's "Grab 2×" (what the crew made); and a card closed (a natural pause).
+var on_double: Callable = func(_cash: float) -> void: pass
+var on_paused: Callable = func() -> void: pass
+## Whether ads for rewards can be offered.
+var ads_out: Callable = func() -> bool: return false
+var _welcome_twice: Button
+var _welcome_made := 0.0
 var _board: Sheet
 var _board_list: VBoxContainer
 var _board_seconds := 0.0
@@ -366,12 +373,17 @@ func _build_end() -> void:
 	trophy.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_end.body.add_child(trophy)
 	_end.body.add_child(Sheet.text("Next stop: Willowbrook, a farming village. It opens soon! Your businesses here keep earning while you wait.", 14, UiTheme.SOFT, 280))
+	_end.on_back = func() -> void:
+		_end.close()
+		on_paused.call()
 	_add_ok(_end, "Keep playing")
 	sheets.add_child(_end)
 
 
 ## The welcome-back card: `earned` {"cash", "seconds"} (already added to the cash).
 func welcome_back(earned: Dictionary) -> void:
+	_welcome_made = earned.cash
+	_welcome_twice.visible = ads_out.call()
 	_welcome_cash.text = Economy.format_cash(earned.cash)
 	_welcome_away.text = "Your crew made this while you were out · %s" % Offline.format_away(earned.seconds)
 	_welcome.open()
@@ -387,6 +399,14 @@ func _build_welcome() -> void:
 	_welcome_away = Sheet.text("", 14, UiTheme.SOFT, 260)
 	_welcome.body.add_child(_welcome_away)
 	_welcome.body.add_child(Sheet.text("Your crew saves up to 20 minutes of earnings while you’re away. The manager’s Offline time upgrade stretches that!", 12, UiTheme.SOFT, 260))
+	_welcome_twice = Sheet.button("📺 " + Words.t("collectDouble"), UiTheme.SUN)
+	_welcome_twice.pressed.connect(func() -> void:
+		_welcome.close()
+		on_double.call(_welcome_made))
+	_welcome.foot.add_child(_welcome_twice)
+	_welcome.on_back = func() -> void:
+		_welcome.close()
+		on_paused.call()
 	_add_ok(_welcome, "Grab it!")
 	sheets.add_child(_welcome)
 
@@ -561,9 +581,17 @@ func _fill_board() -> void:
 		claim.custom_minimum_size.x = 110 * px
 		claim.disabled = not done
 		claim.pressed.connect(func() -> void:
-			on_claim.call(i)
+			on_claim.call(i, false)
 			_fill_board())
 		foot.add_child(claim)
+		# Once a day an ad doubles one.
+		if done and view.get("can_double", false):
+			claim.custom_minimum_size.x = 84 * px
+			var twice := Sheet.button("📺 " + ("💎 %d" % (c.gems * 2) if c.gems > 0 else Economy.format_cash(c.cash * 2)), UiTheme.SUN)
+			twice.pressed.connect(func() -> void:
+				on_claim.call(i, true)
+				_fill_board())
+			foot.add_child(twice)
 		lines.add_child(foot)
 
 

@@ -127,6 +127,13 @@ var nudge := {}
 var suggestions: Suggestions
 ## Rush job pay so far this session.
 var jobs_paid := 0.0
+var ads: Ads
+## A golden job's pay the hero may have again, for an ad or gems (0: no offer now); the scene asks.
+var double_offer := 0.0
+const DOUBLE_DELAY := 1.2
+var _double_in := 0.0
+var _double_pay := 0.0
+var _doubled_at := -INF
 ## What was paid this session, by kind ("hand", "staff", "bonus": the VIP and the Car of the Day, "snack"): the tests
 ## compare it with the web game's.
 var takings := {}
@@ -196,6 +203,7 @@ func _init(game_state: GameState, slice_only := true, rand: Callable = randf) ->
 	Car.rules = RoadRules.new(func() -> Array[Car]: return pool.active, _people, func(p: Vector2) -> String: return Data.road_lane_at(layout, p), func() -> Variant: return hero.position)
 	_rand = rand
 	goals_open = TownGoals.all_done(state)
+	ads = Ads.new(func() -> float: return state.play_seconds)
 	jobs = JobBoard.new(Data.jobs.jobs, Data.jobs.tuning, rand)
 	_last_cash = state.cash
 	pads = PadSystem.new(layout, Data.tuning.pads, state, fx, _on_built, _on_started, func(id: String) -> bool: return not _slice_only or SLICE_PADS.has(id))
@@ -477,9 +485,9 @@ func claim_mission(i: int) -> int:
 	return gems
 
 
-## Claims a finished contract on the board (the hero's at it). Returns {"cash", "gems"}.
-func claim_contract(i: int) -> Dictionary:
-	var reward := Contracts.claim_contract(state, i, WallClock.now_ms())
+## Claims a finished contract on the board (the hero's at it), twice over for the day's ad. Returns {"cash", "gems"}.
+func claim_contract(i: int, doubled := false) -> Dictionary:
+	var reward := Contracts.claim_contract(state, i, WallClock.now_ms(), doubled, _today)
 	if reward.cash > 0 or reward.gems > 0:
 		fx.sound("reward")
 		save_asked = true
@@ -598,10 +606,48 @@ func _update_jobs(dt: float) -> void:
 				fx.sound("reward")
 				jobs_paid += e.pay
 				save_asked = true
+				# A golden one: have its pay again? (Not for someone new to the game, and not too often.)
+				if job.golden and state.play_seconds >= Data.jobs.tuning.doubleAfter and state.play_seconds - _doubled_at >= Data.jobs.tuning.doubleGap:
+					_doubled_at = state.play_seconds
+					_double_in = DOUBLE_DELAY
+					_double_pay = e.pay
 			"expired":
 				fx.floater("⌛ Job missed", above, "star")
+	if _double_in > 0.0:
+		_double_in -= dt
+		if _double_in <= 0.0:
+			double_offer = _double_pay
 	# (Job pay is counted in the cash now, so it's never taken for earnings.)
 	_last_cash = state.cash
+
+
+## The golden job's pay again (src/core/jobs.ts `offerDouble`).
+func double_job(pay: float) -> void:
+	state.cash += pay
+	# (Not earnings, as above.)
+	_last_cash += pay
+	jobs_paid += pay
+	count_mission("earn", pay)
+	fx.floater("🌟 %s +%s" % [Words.t("jobDoubled"), Economy.format_cash(pay)], Vector3(hero.position.x, 3.2, hero.position.y), "tip")
+	fx.burst("confetti", Vector3(hero.position.x, 2.2, hero.position.y), 44, 5.0, 1.0)
+	fx.sound("reward")
+	save_asked = true
+
+
+## What the crew earned while away, `cash`, again for an ad.
+func double_offline(cash: float) -> void:
+	state.cash += cash * (Data.ads.offline.multiplier - 1)
+	fx.sound("coins")
+	save_asked = true
+
+
+## The shop's gems for an ad, a few times a day.
+func claim_ad_gems() -> void:
+	var gems := Wardrobe.claim_ad_gems(state, _today)
+	if gems > 0:
+		fx.sound("reward")
+		toasts.append("💎 " + Words.t("adGems", {"gems": gems}))
+		save_asked = true
 
 
 ## What the hero's businesses earn a minute, all told: the staff's steady takings (and the other towns'), or what came

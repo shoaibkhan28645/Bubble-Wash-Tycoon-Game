@@ -76,6 +76,14 @@ set one thing short), at most every two minutes. The hero's rank sits beside the
 (`EmpireMap`): `Empire.TOWNS` lists the towns this version has; the rest show as locked or coming soon. The buttons
 down the right edge (`DailyView`) come and go as in the web's `src/ui/sideBar.ts`.
 
+## Ads
+
+`Ads` (`scripts/rules/ads.gd`) holds the rules: rewarded ads only from a labelled button (the boosts, the crew's
+earnings while away, a golden job, one contract a day, gems in the shop), and full-screen ones only as a card closes,
+never in a new player's first five minutes and at least three minutes after any other. What shows them is its
+`backend`: until one is put in, the game offers no ads and boosts cost gems. `--pretend-ads` (test runs only) puts in
+one whose ads are over at once.
+
 ## Tests
 
 `npm run godot:test` checks the GDScript rules against the web game's (golden cases written by

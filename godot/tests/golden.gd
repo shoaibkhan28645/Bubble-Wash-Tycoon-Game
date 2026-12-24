@@ -227,6 +227,10 @@ func _item_for(a: Array) -> Variant:
 	return null if found.is_empty() else [found.item.id, found.offer]
 
 
+func _interstitial_allowed(a: Array) -> Variant:
+	return Ads.interstitial_allowed(a[0], -INF if a[1] == null else a[1], a[2], a[3])
+
+
 func _town_value(a: Array) -> Variant:
 	return Career.town_value("roadside", Data.pads, a[0])
 

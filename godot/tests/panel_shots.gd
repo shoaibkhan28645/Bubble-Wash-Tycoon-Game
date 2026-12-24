@@ -2,6 +2,7 @@ extends SceneTree
 ## Pictures of every panel over the game, for looking at how they fit, on a phone held upright or sideways:
 ##   godot --rendering-driver opengl3 --resolution 1560x720 --fixed-fps 10 --script res://tests/panel_shots.gd
 ##     -- --fresh --built=all --cash=200000 --out=/some/dir [--edges=66,0,0,0] [--only=settings,board]
+##     [--pretend-ads]
 ## (--edges: the screen's cut-outs, in screen units: left, top, right, bottom.) Prints each panel that doesn't fit.
 
 const WARM := 25
@@ -52,6 +53,15 @@ func _panels() -> Dictionary:
 		"shop_elsewhere": func() -> void: _open_shop("decor", "goldjet"),
 		"shop_sets": func() -> void: _open_shop("sets"),
 		"shop_boosts": func() -> void: _open_shop("boosts"),
+		"board_done": func() -> void:
+			var slots: Array = _game.state.contracts.slots
+			for slot: Dictionary in slots.slice(0, 2):
+				slot.progress = slot.goal
+			slots[1].merge({"cash": 0.0, "gems": 12}, true)
+			_hud().open_board(),
+		"offer_job": func() -> void:
+			_game.state.gems = 40
+			_hud().shop.offer_double(12500.0),
 		"offer": func() -> void: _hud().shop.offer_boost("speed"),
 		"map": func() -> void: _hud().empire.open(),
 		"play_all": _all_out,

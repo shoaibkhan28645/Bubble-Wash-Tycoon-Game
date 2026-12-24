@@ -112,6 +112,8 @@ func _ready() -> void:
 	if test_run:
 		_start_with(args)
 	rules = RoadsideRules.new(state, false)
+	if test_run and args.has("--pretend-ads"):
+		rules.ads.backend = Ads.Pretend.new()
 	for arg in args:
 		if test_run and arg.begins_with("--hero="):
 			var at := arg.trim_prefix("--hero=").split_floats(",")
@@ -146,10 +148,20 @@ func _ready() -> void:
 		_autopilot = Autopilot.new(rules) if on else null
 		joystick.reset()
 	hud.on_phone_test = _start_phone_test
-	hud.on_card_closed = func() -> void: rules.story.close_news()
+	hud.on_card_closed = func() -> void:
+		rules.story.close_news()
+		_pause_between()
+	hud.on_paused = _pause_between
+	hud.ads_out = rules.ads.has_rewarded
+	hud.on_double = func(cash: float) -> void:
+		hud.shop.watch("double-offline-cash", func() -> void: rules.double_offline(cash))
 	hud.on_starter_picked = func(id: String) -> void: rules.pick_starter(id)
-	hud.board_view = func() -> Dictionary: return {"slots": rules.state.contracts.slots, "now": WallClock.now_ms()}
-	hud.on_claim = func(i: int) -> void: rules.claim_contract(i)
+	hud.board_view = func() -> Dictionary: return {"slots": rules.state.contracts.slots, "now": WallClock.now_ms(), "can_double": rules.ads.has_rewarded() and Contracts.can_double(rules.state, rules.today())}
+	hud.on_claim = func(i: int, doubled: bool) -> void:
+		if doubled:
+			hud.shop.watch("double-contract", func() -> void: rules.claim_contract(i, true))
+		else:
+			rules.claim_contract(i)
 	hud.upgrades.on_buy = func(key: String) -> void: rules.upgrades.buy(key)
 	hud.add_daily(DailyView.new(rules, rules.today, hud.sheets))
 	dresser = Dresser.new(rules, hero, look, particles, labels)
@@ -821,6 +833,12 @@ const CARD_GAP_SECONDS := 1.5
 var _card_wait := 0.0
 
 
+## A natural pause between two screens: a full-screen ad may play (not while the game plays itself).
+func _pause_between() -> void:
+	if _autopilot == null:
+		rules.ads.between_screens()
+
+
 ## The town's story on cards, the rules' toasts, and whether a card or panel is open (rush jobs wait meanwhile).
 func _show_story() -> void:
 	for text in rules.toasts:
@@ -842,6 +860,11 @@ func _show_story() -> void:
 			joystick.reset()
 			sounds.play("click")
 			hud.shop.open(nudge.tab, nudge.item))
+	if rules.double_offer > 0.0 and not hud.panel_open():
+		var pay := rules.double_offer
+		rules.double_offer = 0.0
+		if _autopilot == null:
+			hud.shop.offer_double(pay)
 	if rules.content_ended:
 		rules.content_ended = false
 		hud.end_card()

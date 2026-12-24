@@ -10,6 +10,8 @@ extends SceneTree
 ##    web game's tests/waitingDrivers.test.ts).
 ##  - shop: the gem boosts do what they cost, a decoration stands in the hero's way, a town's loadout goes on by
 ##    itself, and what's only earned is handed over.
+##  - ads: one at a time and no more often than the rules say, a reward only for one watched to the end, and what each
+##    reward gives.
 ##  - passing: traffic along Main Street drives the whole way through, both ways, and only comes on where there's room.
 
 const DT := 1.0 / 30.0
@@ -19,6 +21,7 @@ const SLICE_MINUTES := 6.0
 
 func _init() -> void:
 	var failures: Array[String] = []
+	var errors: Logger = load("res://tests/script_errors.gd").watch()
 	var golden: RefCounted = load("res://tests/golden.gd").new()
 	golden.run()
 	print("golden: %d cases, %d failed" % [golden.checked, golden.failures.size()])
@@ -28,7 +31,9 @@ func _init() -> void:
 	failures.append_array(_drivers())
 	failures.append_array(_shop())
 	failures.append_array(_suggestions())
+	failures.append_array(_ads())
 	failures.append_array(_passing())
+	failures.append_array(errors.found())
 	for f in failures:
 		printerr("FAIL ", f)
 	print("RESULT %s" % ("PASS" if failures.is_empty() else "FAIL (%d)" % failures.size()))
@@ -88,6 +93,81 @@ func _slice() -> Array[String]:
 		failures.append("slice: stars fell to %.2f" % state.stars)
 	if not state.has_flag("washed") or not state.has_flag("collected"):
 		failures.append("slice: the tutorial's first steps never happened")
+	return failures
+
+
+## A backend that answers when told to, and may answer twice.
+class SlowAds:
+	extends Ads.Backend
+	var waiting: Callable
+
+	func has_rewarded() -> bool:
+		return true
+
+	func show_rewarded(_reward_id: String, done: Callable) -> void:
+		waiting = done
+
+	func show_interstitial(done: Callable) -> void:
+		waiting = done
+
+
+## Ads: one at a time, a reward only for one watched to the end, full-screen ones as rarely as the rules say, and
+## what each reward gives.
+func _ads() -> Array[String]:
+	var failures: Array[String] = []
+	var expect := func(ok: bool, what: String) -> void:
+		if not ok:
+			failures.append("ads: " + what)
+	var clock := [1.0e12]
+	var played := [1000.0]
+	var ads := Ads.new(func() -> float: return played[0], func() -> float: return clock[0])
+	var got := []
+	var note := func(ok: bool) -> void: got.append(ok)
+	expect.call(not ads.has_rewarded(), "none offered without an ad service")
+	ads.rewarded("a", note)
+	expect.call(got == [false] and not ads.busy, "no service: no reward")
+	var slow := SlowAds.new()
+	ads.backend = slow
+	got.clear()
+	ads.rewarded("a", note)
+	ads.rewarded("b", note)
+	expect.call(got == [false] and ads.busy, "one ad at a time (%s)" % [got])
+	slow.waiting.call(true)
+	slow.waiting.call(true)
+	expect.call(got == [false, true] and not ads.busy, "the reward comes once (%s)" % [got])
+	got.clear()
+	ads.rewarded("a", note)
+	slow.waiting.call(false)
+	expect.call(got == [false], "closed early: no reward")
+	var pretend := Ads.Pretend.new()
+	ads.backend = pretend
+	clock[0] += 100000.0
+	ads.between_screens()
+	expect.call(pretend.asked.is_empty(), "no full-screen ad so soon after a rewarded one")
+	clock[0] += 80000.0
+	pretend.works = false
+	ads.between_screens()
+	pretend.works = true
+	ads.between_screens()
+	ads.between_screens()
+	expect.call(pretend.asked == ["interstitial", "interstitial"], "one that wasn't shown can be asked for again, one that was starts the wait (%s)" % [pretend.asked])
+
+	var state := GameState.new()
+	state.unlocked.append("bay1")
+	state.play_seconds = 5000.0
+	var rules := RoadsideRules.new(state, false)
+	rules.double_job(500.0)
+	expect.call(state.cash == 500.0, "a golden job's pay again")
+	rules.double_offline(120.0)
+	expect.call(state.cash == 620.0, "what the crew earned, again")
+	for i in 5:
+		rules.claim_ad_gems()
+	expect.call(state.gems == Data.ads.gemAd.gems * Data.ads.gemAd.perDay, "gems for an ad, %d times a day (%s)" % [Data.ads.gemAd.perDay, state.gems])
+	state.contracts.slots = [{"kind": Data.contracts.kinds[0].id, "goal": 5, "progress": 5, "endsAt": 0.0, "cash": 100.0, "gems": 0}]
+	state.cash = 0.0
+	rules.claim_contract(0, true)
+	expect.call(state.cash == 200.0 and not Contracts.can_double(state, rules.today()), "a contract twice over, once a day (%s)" % state.cash)
+	print("ads: %d failed" % failures.size())
 	return failures
 
 
