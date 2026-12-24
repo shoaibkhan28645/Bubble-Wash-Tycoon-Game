@@ -19,11 +19,25 @@ static func _toy(unshaded: bool) -> StandardMaterial3D:
 	return m
 
 
-## A part: {"box": Vector3 size} or {"disc": [radius, height, sides]}, with "color" (hex), "at" (Vector3) and
-## optional "turn" (Vector3, radians, in three.js's XYZ order).
+## A part: {"box": Vector3 size}, {"disc": [radius, height, sides]}, {"ball": [radius, sides]} or {"flat": Rect2 on the
+## ground, x and z}, with "color" (hex), "at" (Vector3) and optional "turn" (Vector3, radians, in three.js's XYZ order).
 static func mesh(parts: Array) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add(st, parts)
+	st.generate_normals()
+	return st.commit()
+
+
+## A mesh made elsewhere with more parts added, all one surface.
+static func join(to: ArrayMesh, parts: Array) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.append_from(to, 0, Transform3D.IDENTITY)
+	st.append_from(mesh(parts), 0, Transform3D.IDENTITY)
+	return st.commit()
+
+
+static func _add(st: SurfaceTool, parts: Array) -> void:
 	for part: Dictionary in parts:
 		var colour := Color(part.color)
 		var turn: Vector3 = part.get("turn", Vector3.ZERO)
@@ -31,10 +45,13 @@ static func mesh(parts: Array) -> ArrayMesh:
 		var xf := Transform3D(basis, part.get("at", Vector3.ZERO))
 		if part.has("box"):
 			_box(st, part.box, xf, colour)
+		elif part.has("ball"):
+			_ball(st, part.ball[0], int(part.ball[1]), xf, colour)
+		elif part.has("flat"):
+			var r: Rect2 = part.flat
+			_quad(st, xf, colour, Vector3(r.position.x, 0, r.position.y), Vector3(r.end.x, 0, r.position.y), Vector3(r.end.x, 0, r.end.y), Vector3(r.position.x, 0, r.end.y))
 		else:
 			_disc(st, part.disc[0], part.disc[1], int(part.disc[2]), xf, colour)
-	st.generate_normals()
-	return st.commit()
 
 
 static func _quad(st: SurfaceTool, xf: Transform3D, colour: Color, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
@@ -74,3 +91,21 @@ static func _disc(st: SurfaceTool, radius: float, height: float, sides: int, xf:
 			st.add_vertex(xf * v)
 		_quad(st, xf, colour, p0 + up, p1 + up, p1 - up, p0 - up)
 
+
+## A ball: rings from pole to pole.
+static func _ball(st: SurfaceTool, radius: float, sides: int, xf: Transform3D, colour: Color) -> void:
+	var rings := maxi(3, ceili(sides * 0.75))
+	var point := func(ring: int, side: int) -> Vector3:
+		var down := PI * ring / rings
+		var round := TAU * side / sides
+		return Vector3(sin(down) * sin(round), cos(down), sin(down) * cos(round)) * radius
+	for ring in rings:
+		for side in sides:
+			var a: Vector3 = point.call(ring, side)
+			var b: Vector3 = point.call(ring, side + 1)
+			var c: Vector3 = point.call(ring + 1, side + 1)
+			var d: Vector3 = point.call(ring + 1, side)
+			# (The caps' quads come to a point: one triangle each.)
+			for v: Vector3 in ([a, c, d] if ring == 0 else ([a, b, d] if ring == rings - 1 else [a, b, c, a, c, d])):
+				st.set_color(colour)
+				st.add_vertex(xf * v)

@@ -13,6 +13,9 @@ import { rankFor, perk as rankPerk, townValue } from '../src/systems/career';
 import { claimContract, countTask, refreshBoard, tasksFor } from '../src/systems/contracts';
 import { checkGoals, goalProgress } from '../src/systems/townGoals';
 import { town, SHOP } from '../src/core/config';
+import { ROADSIDE } from '../src/core/towns';
+import { Pedestrians } from '../src/systems/pedestrians';
+import { benchSeats } from '../src/systems/waitingDrivers';
 import { basePay, JobBoard, roundPay, secondsToNext, streakMultiplier, type JobSpot } from '../src/systems/jobs';
 import {
   builtStages,
@@ -475,6 +478,46 @@ for (const key of ['bay1.speed', 'bay2.queue', 'soap.storage', 'player.carry', '
   const [target, kind] = key.split('.') as [string, string];
   for (const townId of ['roadside', 'willowbrook', 'starlight']) {
     for (const level of [0, 1, 5, 9]) add('upgrade_cost_of', [key, level, townId], upgradeCost(UPGRADES.kinds[kind]!, upgradeScale(target, townId), level, UPGRADES.growth));
+  }
+}
+
+// People out for a stroll, a few minutes of them: where each one is every two seconds, with a car parked across a
+// pavement for a while.
+{
+  const { layout } = ROADSIDE;
+  const visits = (layout.benchVisits ?? []).map((v) => {
+    const piece = layout.town.find((p) => p.model === 'prop_bench' && Math.hypot(p.x - v.bench.x, p.z - v.bench.z) < 0.1);
+    return { from: v.from, via: v.via, seats: benchSeats(v.bench, piece?.rot ?? 0) };
+  });
+  const parked = { minX: -31, maxX: -28, minZ: -20.4, maxZ: -18.6 };
+  for (const start of [12345, 777, 2024]) {
+    let seed = start;
+    const randoms = Array.from({ length: 1000 }, () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    let drawn = 0;
+    const rand = (): number => randoms[drawn++ % randoms.length]!;
+    let step = 0;
+    const walkers: { root: { visible: boolean; position: { x: number; z: number; set(x: number, y: number, z: number): void }; rotation: { y: number } }; holding: boolean; seated: boolean; update(): void }[] = [];
+    const people = new Pedestrians(
+      layout.walkways,
+      () => {
+        const w = { root: { visible: false, position: { x: 0, z: 0, set(x: number, _y: number, z: number) { this.x = x; this.z = z; } }, rotation: { y: 0 } }, holding: false, seated: false, update: () => {} };
+        walkers.push(w);
+        return w as never;
+      },
+      rand,
+      () => (step >= 400 && step < 1200 ? [parked] : []),
+      visits,
+    );
+    const seen: unknown[] = [];
+    for (; step < 4000; step++) {
+      people.update(0.05);
+      if (step % 40 === 0) {
+        // (In no set order: the two keep their people differently.)
+        const out = walkers.filter((w) => w.root.visible).map((w) => [w.root.position.x, w.root.position.z, w.holding, w.seated]);
+        seen.push(out.sort((a, b) => Number(a[0]) - Number(b[0]) || Number(a[1]) - Number(b[1])));
+      }
+    }
+    add('strollers', [randoms, parked], seen);
   }
 }
 

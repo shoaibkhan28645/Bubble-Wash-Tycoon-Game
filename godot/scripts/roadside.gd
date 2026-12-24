@@ -1,9 +1,9 @@
 extends Node3D
-## The Roadside car wash, playable: the trial slice. The lot exported from the web game (scripts/export-godot-scene.cjs)
+## The Roadside car wash, playable. The lot exported from the web game (scripts/export-godot-scene.cjs)
 ## with its sun, sky and fog; the hero walked with the floating joystick, the camera following; cars driving in to be
-## washed, paying at the till, driving off; the cash piling up to be picked up; the pads to build the first bay, the
-## cash register, the washer and the second bay. The rules (scripts/rules) play the game; this only draws it and plays
-## its sounds.
+## washed, paying at the till, driving off; the cash piling up to be picked up; the pads that build the rest of the
+## town, and everyone who works and shops there. The rules (scripts/rules) play the game; this only draws it and plays its
+## sounds.
 
 const VIEW := "res://exported/roadside_start.json"
 const LOT := "res://exported/roadside_start.glb"
@@ -11,10 +11,6 @@ const LOT := "res://exported/roadside_start.glb"
 const REVEAL_SECONDS := 0.45
 ## The HUD's band at the top of the screen, kept clear of the hero (CSS px).
 const TOP_INSET := 56.0
-## The bays' sign board (art/blender/wash_bay.py, in the game's axes).
-const SIGN_SIZE := Vector2(2.1, 0.56)
-const SIGN_AT := Vector3(0, 3.55, -2.23)
-const SIGN_BLUE := Color("#5bbcff")
 
 @onready var camera: Camera3D = $Camera3D
 @onready var sun: DirectionalLight3D = $Sun
@@ -37,14 +33,20 @@ var pads_view: PadView
 var upgrade_spots: UpgradeSpots
 var cash_view: CashView
 var hero: PersonView
+var sites: SitesView
+var goods: GoodsView
+var hoses: HosesView
+var visitors: VisitorsView
+var job_view: JobView
+## Points to the tutorial's next step, or a pad the hero can afford, when it's off screen.
+var goal_arrow := EdgeArrow.new(UiTheme.SUN)
 ## Each helper's drawing, and each car's: Helper -> PersonView; Car -> {"view": CarView, "serial": int}.
 var _helpers := {}
 var _cars := {}
-## Buildings still popping in: [{"node": Node3D, "age": float}].
+## What's built: pad id -> BuildingView; and the buildings still popping in: [{"node": Node3D, "age": float}].
+var _buildings := {}
 var _growing: Array[Dictionary] = []
 var _autopilot: Autopilot = null
-var _props: Node3D
-var _bay: PackedScene = load("res://models/buildings/wash-bay.glb")
 var _seen_models := {}
 var _stats_in := 5.0
 var _scripts_ms := 0.0
@@ -92,7 +94,6 @@ func _ready() -> void:
 	look.prepare(lot)
 	var view: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(VIEW))
 	look.light(view, world)
-	_props = (load("res://models/buildings/props.glb") as PackedScene).instantiate()
 
 	# Runs from the command line that play themselves (render checks, the phone test), and `-- --fresh`, play a new
 	# game and save nothing.
@@ -102,7 +103,13 @@ func _ready() -> void:
 	state = saves.state
 	# When it was last saved: taken now, before the rules start (starting can save).
 	var last_saved := state.saved_at
-	rules = RoadsideRules.new(state)
+	if test_run:
+		_start_with(args)
+	rules = RoadsideRules.new(state, false)
+	for arg in args:
+		if test_run and arg.begins_with("--hero="):
+			var at := arg.trim_prefix("--hero=").split_floats(",")
+			rules.hero.position = Vector2(at[0], at[1])
 	hero = PersonView.new("tycoon", look)
 	add_child(hero)
 	cash_view = CashView.new(rules.cash)
@@ -115,6 +122,15 @@ func _ready() -> void:
 	upgrade_spots = UpgradeSpots.new(rules.upgrades, labels)
 	add_child(upgrade_spots)
 	marks = Marks.new(labels, rules)
+	sites = SitesView.new(rules, labels)
+	goods = GoodsView.new(rules, labels)
+	hoses = HosesView.new(rules.layout)
+	visitors = VisitorsView.new(rules, look)
+	job_view = JobView.new(rules, labels, look)
+	for view_node: Node in [sites, goods, hoses, visitors, job_view]:
+		add_child(view_node)
+	ui.add_child(goal_arrow)
+	job_view.add_to(ui)
 	ui.add_child(joystick)
 	hud = Hud.new(state, look)
 	ui.add_child(hud)
@@ -129,6 +145,7 @@ func _ready() -> void:
 	hud.on_claim = func(i: int) -> void: rules.claim_contract(i)
 	hud.upgrades.on_buy = func(key: String) -> void: rules.upgrades.buy(key)
 	hud.add_daily(DailyView.new(rules, rules.today, hud._safe_top))
+	hud.visible = not (test_run and args.has("--no-hud"))
 	add_child(sounds)
 
 	rig = CameraRig.new(camera)
@@ -240,19 +257,17 @@ func _warm_up() -> void:
 		car.position = Vector3(x, 0, 0)
 		x += 1.2
 		_warm.add_child(car)
-	# The helpers the slice's pads hire (their models are kept once read).
-	for id in RoadsideRules.SLICE_PADS:
-		if Data.characters.staff.has(id):
-			var person := PersonView.new(Data.characters.staff[id], look)
-			person.position = Vector3(0, 0, -2)
-			_warm.add_child(person)
-	var bay := _wash_bay("BAY 0123456789")
-	bay.position = Vector3(0, -1, -4)
-	_warm.add_child(bay)
-	var register := _prop("prop_register")
-	if register != null:
-		register.position = Vector3(2, 0, -2)
-		_warm.add_child(register)
+	# A helper with a tool, and a building with everything a building can have: toy paint, glass, a sign.
+	var person := PersonView.staff("washer", look)
+	person.holding = true
+	person.position = Vector3(0, 0, -2)
+	_warm.add_child(person)
+	person.show_at(Vector2(ahead.x, ahead.z), 0.0, 0.0)
+	var glass := BuildingView.make("garage", rules.layout)
+	glass.position = Vector3(0, -1, -4)
+	_warm.add_child(glass)
+	_warm.add_child(Plate.make("ABCDEFGHIKLMNRSTUWY 0123456789", 4.0, 0.5, Color.WHITE))
+	job_view.warm(_warm)
 	var stack := MultiMeshInstance3D.new()
 	stack.multimesh = MultiMesh.new()
 	stack.multimesh.transform_format = MultiMesh.TRANSFORM_3D
@@ -308,6 +323,8 @@ func _warm_frame() -> void:
 	fade.tween_callback(_loading.queue_free)
 	sounds.music("roadside")
 	_note("ready")
+	# The rest of the town's models are read in the background while the first pads are built.
+	BuildingView.read_ahead()
 	if not _welcome.is_empty() and _welcome.cash > 0.0:
 		hud.welcome_back(_welcome)
 
@@ -342,6 +359,10 @@ func _exit_tree() -> void:
 		_save("closing")
 	_session_mark("closed")
 	probe.finish()
+	# Functions of this game kept by other scripts are let go: at the end of the program the scripts are freed in any
+	# order, and one freed before a function of its own made Godot crash on closing.
+	CarView.exhaust = Callable()
+	Car.rules = null
 
 
 func _session_mark(state_text: String) -> void:
@@ -418,16 +439,24 @@ func _process(delta: float) -> void:
 	var h := rules.hero
 	hero.show_at(h.position, h.heading, h.ground_speed, h.scrubbing, Vector2(h.lean_forward, h.lean_side))
 	_show_helpers()
+	visitors.update(dt)
+	_show_goods(dt)
+	job_view.update(dt, hero, rules.hero_carry.stack.size() * GoodsView.ITEM_HEIGHT * GoodsView.PILE_SCALE, camera, _view_scale(), hud.top_band())
 	_lap("people")
 	_show_cars(dt)
 	_lap("cars")
 	pads_view.update(dt)
 	upgrade_spots.update(dt)
 	_show_upgrades()
+	_show_goal(dt)
 	cash_view.refresh()
 	if particles.visible:
 		particles.step(dt)
 	_grow(dt)
+	for id: String in _buildings:
+		(_buildings[id] as BuildingView).update(dt, _busy(id))
+	sites.update()
+	hoses.update(rules.traffic.forecourt.pumps)
 	_lap("props")
 	marks.update(dt)
 	rig.set_area(rules.camera_area)
@@ -502,6 +531,7 @@ func _off(what: String) -> bool:
 
 
 func _apply_phone_test() -> void:
+	visitors.visible = not _off("people")
 	for view: PersonView in [hero] + _helpers.values():
 		view.hold(_off("people"))
 		view.visible = not _off("people")
@@ -659,13 +689,12 @@ func _show_helpers() -> void:
 	for helper: StaffSystem.Helper in rules.staff.helpers:
 		var view: PersonView = _helpers.get(helper)
 		if view == null:
-			var character: String = Data.characters.staff.get(helper.role, "male-f-staff")
-			view = PersonView.new(character, look)
+			view = PersonView.staff(helper.role, look)
 			add_child(view)
 			view.hold(_off("people"))
 			view.visible = not _off("people")
 			_helpers[helper] = view
-		var scrubbing := helper.working and helper.ground_speed < PersonView.STANDING
+		var scrubbing := (helper.working != null or helper.acting > 0.0) and helper.ground_speed < PersonView.STANDING
 		view.show_at(helper.position, helper.heading, helper.ground_speed, scrubbing)
 
 
@@ -695,7 +724,6 @@ func _show_cars(dt: float) -> void:
 			(_cars[car].view as CarView).visible = false
 
 
-## Shows the buildings the rules have built since last frame: popping in if just bought.
 ## The town's story on cards, the rules' toasts, and whether a card or panel is open (rush jobs wait meanwhile).
 func _show_story() -> void:
 	for text in rules.toasts:
@@ -739,10 +767,11 @@ func _show_upgrades() -> void:
 	panel.refresh()
 
 
+## Shows the buildings the rules have built since last frame: popping in if just bought.
 func _show_built() -> void:
 	while not rules.built_queue.is_empty():
 		var b: Dictionary = rules.built_queue.pop_front()
-		var node := _building(b.id)
+		var node := BuildingView.make(b.id, rules.layout)
 		var layout := rules.layout
 		var at: Variant = layout.build_at.get(b.id, layout.pads.get(b.id))
 		if node == null or at == null:
@@ -750,7 +779,7 @@ func _show_built() -> void:
 		node.position = Vector3(at.x, 0, at.y)
 		_note("built %s" % b.id)
 		add_child(node)
-		look.prepare(node)
+		_buildings[b.id] = node
 		if b.animate:
 			node.scale = Vector3.ONE * 0.001
 			_growing.append({"node": node, "age": 0.0})
@@ -771,81 +800,45 @@ static func _ease_out_back(t: float) -> float:
 	return maxf(0.001, 1.0 + (c + 1.0) * u * u * u + c * u * u)
 
 
-## The model a pad builds (none for staff).
-func _building(id: String) -> Node3D:
-	if id.begins_with("bay"):
-		return _wash_bay("BAY %s" % id.substr(3))
-	if id == "register":
-		return _prop("prop_register")
-	return null
+## Whether a car's being worked on at a building whose parts move (the dryer's fan, the wax pads, the tunnel's brushes).
+func _busy(id: String) -> bool:
+	match id:
+		"tunnel":
+			return rules.traffic.tunnel_busy()
+		"dryer", "wax":
+			return rules.traffic.busy(id)
+	return false
 
 
-func _prop(name: String) -> Node3D:
-	var source := _props.find_child(name, false, false) as Node3D
-	if source == null:
-		return null
-	var copy := source.duplicate() as Node3D
-	copy.position = Vector3.ZERO
-	return copy
+## The supplies on the hero's back, and the runner's.
+func _show_goods(dt: float) -> void:
+	var carriers := [[rules.hero_carry, hero, rules.hero.ground_speed > PersonView.STANDING]]
+	for helper: StaffSystem.Helper in rules.staff.helpers:
+		if helper.carrier != null and _helpers.has(helper):
+			carriers.append([helper.carrier, _helpers[helper], helper.ground_speed > PersonView.STANDING])
+	goods.update(dt, carriers)
 
 
-## A hand-wash bay, with its name on the sign board.
-func _wash_bay(label: String) -> Node3D:
-	var group := Node3D.new()
-	group.add_child(_bay.instantiate())
-	var board := MeshInstance3D.new()
-	var quad := QuadMesh.new()
-	quad.size = SIGN_SIZE
-	board.mesh = quad
-	var material := StandardMaterial3D.new()
-	material.albedo_texture = _sign_texture()
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	board.material_override = material
-	board.position = SIGN_AT
-	group.add_child(board)
-	var text := Label3D.new()
-	text.text = label
-	text.font = UiTheme.body
-	text.font_size = 96
-	text.outline_size = 0
-	text.modulate = Color.WHITE
-	text.shaded = true
-	text.pixel_size = SIGN_SIZE.y * 0.62 / 96.0
-	text.position = SIGN_AT + Vector3((150.0 - 128.0) / 256.0 * SIGN_SIZE.x, 0.01, 0.01)
-	text.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	group.add_child(text)
-	return group
+## Off screen, the tutorial's next step or a pad the hero can now afford gets an arrow at the screen's edge.
+func _show_goal(dt: float) -> void:
+	var goal: Variant = null
+	if not rules.hint.is_empty():
+		goal = rules.hint.at
+	elif not rules.pads.current.is_empty() and state.cash >= rules.pads.owed():
+		goal = rules.pads.at
+	goal_arrow.point(dt, camera, _view_scale(), goal, hud.top_band())
 
 
-static var _sign: ImageTexture
-
-
-## The sign board's face (src/render/models/kit.ts plate): a blue rounded board with a soap bubble on its left.
-static func _sign_texture() -> ImageTexture:
-	if _sign != null:
-		return _sign
-	var w := 512
-	var h := roundi(w * SIGN_SIZE.y / SIGN_SIZE.x)
-	var k := w / 256.0
-	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var radius := minf(22.0, h / k / 4.0) * k
-	var bubble := Vector2(46 * k, h / 2.0)
-	var ring := minf(22.0, h / k / 4.0) * k
-	var dot := Vector2(39 * k, h / 2.0 - 7 * k)
-	for y in h:
-		for x in w:
-			var p := Vector2(x + 0.5, y + 0.5)
-			# The board: a rounded rectangle 4 px in from the edge.
-			var q := (p - Vector2(w, h) / 2.0).abs() - (Vector2(w, h) / 2.0 - Vector2.ONE * (4 * k + radius))
-			var d := Vector2(maxf(q.x, 0), maxf(q.y, 0)).length() + minf(maxf(q.x, q.y), 0.0) - radius
-			var a := clampf(0.5 - d, 0.0, 1.0)
-			var c := SIGN_BLUE
-			# The bubble: a ring 6 px wide and a shine.
-			var ring_a := clampf(3 * k + 0.5 - absf(p.distance_to(bubble) - ring), 0.0, 1.0) * 0.85
-			var dot_a := clampf(6 * k + 0.5 - p.distance_to(dot), 0.0, 1.0) * 0.85
-			c = c.lerp(Color.WHITE, maxf(ring_a, dot_a))
-			img.set_pixel(x, y, Color(c, a))
-	img.generate_mipmaps()
-	_sign = ImageTexture.create_from_image(img)
-	return _sign
+## Test runs can start further on: `--built=all` (or a comma-separated list of pads) has them built already, and
+## `--cash=5000` gives that much to spend, `--hero=x,z` stands the hero there, and `--no-hud` hides the interface.
+func _start_with(args: PackedStringArray) -> void:
+	for arg in args:
+		if arg.begins_with("--built="):
+			var ids := arg.trim_prefix("--built=")
+			for pad in Data.pads:
+				if (ids == "all" or ids.split(",").has(pad.id)) and not state.unlocked.has(pad.id):
+					state.unlocked.append(pad.id)
+			for name in ["washed", "collected", "supplied", "upgraded", "fueled"]:
+				state.flags.append(name)
+		elif arg.begins_with("--cash="):
+			state.cash = arg.trim_prefix("--cash=").to_float()

@@ -8,6 +8,7 @@ extends SceneTree
 ##    are handled as they should be; offline earnings are paid once.
 ##  - drivers: drivers waiting in a wash line get out for a can from the vending machine, and are back in time (the
 ##    web game's tests/waitingDrivers.test.ts).
+##  - passing: traffic along Main Street drives the whole way through, both ways, and only comes on where there's room.
 
 const DT := 1.0 / 30.0
 ## Minutes the slice may take at most.
@@ -23,6 +24,7 @@ func _init() -> void:
 	failures.append_array(_slice())
 	failures.append_array(_saves())
 	failures.append_array(_drivers())
+	failures.append_array(_passing())
 	for f in failures:
 		printerr("FAIL ", f)
 	print("RESULT %s" % ("PASS" if failures.is_empty() else "FAIL (%d)" % failures.size()))
@@ -199,6 +201,42 @@ func _bay_with_line(progress := 0.1) -> Array:
 	waiting.state = Car.QUEUED
 	bay.queue.append(waiting)
 	return [bay, washing, waiting]
+
+
+func _passing() -> Array[String]:
+	var failures: Array[String] = []
+	var never := func() -> float: return 0.0
+	var pool := CarPool.new()
+	var before := Car.rules
+	Car.rules = null
+	var passing := PassingTraffic.new(pool, Data.layout, never)
+	passing.update(3.0)
+	var ends := {}
+	for car in passing.passers:
+		ends[car] = car.position
+	if passing.passers.size() != 2 or ends.values()[0].y == ends.values()[1].y:
+		failures.append("passing: %d cars came on at %s (want one each way)" % [passing.passers.size(), ends.values()])
+	var last := {}
+	for i in int(20.0 / DT):
+		passing.update(DT)
+		for car in passing.passers:
+			if ends.has(car) and not last.get(car, [INF, false])[1]:
+				last[car] = [car.position.x, false]
+		for car in ends:
+			if not passing.passers.has(car) and last.has(car):
+				last[car][1] = true
+	for car: Car in ends:
+		var want := -signf(ends[car].x) * float(Data.tuning.streetLife.roadEnd)
+		if not last[car][1] or absf(last[car][0] - want) > 1.0:
+			failures.append("passing: a car from %s went off at x %s (want %.0f)" % [ends[car], last[car], want])
+	# Someone or something where they'd come on: they wait.
+	var end: float = Data.tuning.streetLife.roadEnd
+	var crowded := PassingTraffic.new(CarPool.new(), Data.layout, never)
+	crowded.update(3.0, [Vector2(-end, Data.layout.road_z + Data.layout.road_lane), Vector2(end, Data.layout.road_z - Data.layout.road_lane)])
+	if not crowded.passers.is_empty():
+		failures.append("passing: %d cars came on onto a taken stretch of road" % crowded.passers.size())
+	Car.rules = before
+	return failures
 
 
 func _waiting_drivers(built: Array, snacks: Array = []) -> WaitingDrivers:

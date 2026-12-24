@@ -10,8 +10,10 @@ extends RefCounted
 const REPLAN := 0.6
 ## Choose again this often.
 const DECIDE := 0.25
-## The web bot taps the screen once a second of play (an open upgrade panel: up to 4 buttons, cheapest first).
+## The web bot taps the screen after each second of play: up to 4 taps, a tenth of a second apart (it walks on
+## meanwhile, so an upgrade panel often closes after a tap or two).
 const TAP := 1.0
+const TAP_GAP := 0.1
 const TAPS := 4
 
 var _rules: RoadsideRules
@@ -38,6 +40,12 @@ var _avoid := {}
 ## Upgrade pads lately visited: id -> seconds of play.
 var _visited := {}
 var _tap_in := TAP
+## Taps made in a row, and the card opened by one (""; "goals", "missions", "board"): its claims are a tap each, then
+## one more closes it.
+var _taps := 0
+var _card := ""
+## The contracts board's card opens once each time the hero walks up to it.
+var _board_seen := false
 ## What it did, for the tests' report: {"upgrades": [keys bought], "gave_up": [whys], "escapes": [whys]}.
 var record := {"upgrades": [], "gave_up": [], "escapes": []}
 
@@ -248,58 +256,89 @@ func move(dt: float) -> Vector2:
 	return dir * slow
 
 
-## Once a second, an open upgrade panel (the hero on its pad): buys what's wanted there, cheapest first, up to 4.
+## Taps the screen as the web bot does: after a second of play, up to 4 taps a tenth of a second apart, until there's
+## nothing to tap.
 func _tap(dt: float) -> void:
+	if not _rules.on_board:
+		_board_seen = false
 	_tap_in -= dt
 	if _tap_in > 0.0:
 		return
-	_tap_in = TAP
-	# A story card: closed (the web bot taps papers and cards before anything else).
-	if not _rules.story.news.is_empty():
-		_rules.story.close_news()
-		return
+	if _tap_once():
+		_taps += 1
+		if _taps < TAPS:
+			_tap_in = TAP_GAP
+			return
+		_tap_in = TAP + TAP_GAP
+	else:
+		_tap_in = TAP
+	_taps = 0
+
+
+## One tap, on the first of these that's there (the web bot's `tapUI`): a paper or card, the open upgrade panel, the
+## goals bar, a side button. False if there was nothing to tap.
+func _tap_once() -> bool:
+	var r := _rules
+	var s := r.state
+	# A story card: closed.
+	if not r.story.news.is_empty():
+		r.story.close_news()
+		return true
 	# The starter pick: the first one (the web bot taps the first free button).
-	if not _rules.starter_offer.is_empty():
-		_rules.pick_starter(_rules.starter_offer[0])
-		return
+	if not r.starter_offer.is_empty():
+		r.pick_starter(r.starter_offer[0])
+		return true
 	# Today's calendar gift, offered: claimed.
-	if _rules.calendar_offer:
-		_rules.claim_calendar()
-		return
-	# The missions button with a badge: claims the finished ones.
-	if Guide.side_button_open(_rules.state, "missions"):
-		var claimed := false
-		for i in _rules.state.daily.missions.size():
-			if Daily.mission_ready(_rules.state, i):
-				_rules.claim_mission(i)
-				claimed = true
-		if claimed:
-			return
-	# The goals bar, glowing: claims the reached goals' gems (the web bot taps the bar, then each claim).
-	if TownGoals.summary(_rules.state).ready > 0:
-		for goal: Dictionary in TownGoals.goals():
-			TownGoals.claim_goal(_rules.state, goal.id)
-		return
-	# The contracts board, open: claims what's done (a tap each).
-	if _rules.on_board:
-		for i in TAPS:
-			var done := -1
-			for j in _rules.state.contracts.slots.size():
-				if Contracts.contract_done(_rules.state.contracts.slots[j]):
-					done = j
-					break
-			if done < 0:
-				break
-			_rules.claim_contract(done)
-		return
-	var up := _rules.upgrades
-	for i in TAPS:
-		if up.standing_on == "":
-			return
-		var next_cost: float = _rules.pads.current.cost if not _rules.pads.current.is_empty() else -1.0
+	if r.calendar_offer:
+		r.claim_calendar()
+		return true
+	# The contracts board, walked up to: its card is open.
+	if r.on_board and not _board_seen and _card == "":
+		_board_seen = true
+		_card = "board"
+	# An open card: a claim a tap, then closed.
+	if _card != "":
+		if not _claim_one():
+			_card = ""
+		return true
+	# The open upgrade panel: the cheapest upgrade wanted there.
+	var up := r.upgrades
+	if up.standing_on != "":
+		var next_cost: float = r.pads.current.cost if not r.pads.current.is_empty() else -1.0
 		var want := up.rows(up.standing_on).filter(func(row: Dictionary) -> bool: return _wanted(row, next_cost))
-		if want.is_empty():
-			return
 		want.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.cost < b.cost)
-		if up.buy(want[0].key):
+		if not want.is_empty() and up.buy(want[0].key):
 			record.upgrades.append(want[0].key)
+			return true
+	# The goals bar, glowing (a reached goal's gems to claim): opens the goals.
+	if TownGoals.summary(s).ready > 0:
+		_card = "goals"
+		return true
+	# The missions button, with a badge: opens the missions.
+	if Guide.side_button_open(s, "missions") and range(s.daily.missions.size()).any(func(i: int) -> bool: return Daily.mission_ready(s, i)):
+		_card = "missions"
+		return true
+	return false
+
+
+## Claims the first thing ready on the open card. False if there's nothing (left) to claim.
+func _claim_one() -> bool:
+	var s := _rules.state
+	match _card:
+		"goals":
+			var ready: int = TownGoals.summary(s).ready
+			for goal: Dictionary in TownGoals.goals():
+				TownGoals.claim_goal(s, goal.id)
+				if TownGoals.summary(s).ready < ready:
+					return true
+		"missions":
+			for i in s.daily.missions.size():
+				if Daily.mission_ready(s, i):
+					_rules.claim_mission(i)
+					return true
+		"board":
+			for i in s.contracts.slots.size():
+				if Contracts.contract_done(s.contracts.slots[i]):
+					_rules.claim_contract(i)
+					return true
+	return false

@@ -7,6 +7,8 @@ const FILE := "res://tests/golden/golden.json"
 ## game in double, so they agree to a hundred-thousandth of a metre rather than exactly. Money and times are doubles
 ## in both and must match to the last digit.
 const ON_THE_GROUND := ["smooth_route_marked", "guide_target", "help_target", "job_board"]
+## And these walk there in thousands of small steps, each rounded: to a millimetre or so.
+const WALKED := ["strollers"]
 
 var failures: Array[String] = []
 var checked := 0
@@ -26,7 +28,7 @@ func run() -> void:
 		for c in golden[name]:
 			checked += 1
 			var got: Variant = check.call(c.args)
-			if not _same(got, c.expect, 1e-5 if ON_THE_GROUND.has(name) else 1e-9):
+			if not _same(got, c.expect, 1e-5 if ON_THE_GROUND.has(name) else 1e-3 if WALKED.has(name) else 1e-9):
 				failures.append("%s%s: got %s, want %s" % [name, JSON.stringify(c.args), JSON.stringify(got), JSON.stringify(c.expect)])
 
 
@@ -49,6 +51,25 @@ func _same(a: Variant, b: Variant, tolerance: float) -> bool:
 				return false
 		return true
 	return typeof(a) == typeof(b) and a == b
+
+
+func _strollers(a: Array) -> Variant:
+	var randoms: Array = a[0]
+	var drawn := [0]
+	var rand := func() -> float:
+		drawn[0] += 1
+		return randoms[(drawn[0] - 1) % randoms.size()]
+	var people := Pedestrians.new(Data.layout.raw.walkways, Pedestrians.visits_of(Data.layout), rand)
+	var parked: Array[Rect2] = [Geo.rect_of(a[1])]
+	var none: Array[Rect2] = []
+	var seen := []
+	for step in 4000:
+		people.update(0.05, parked if step >= 400 and step < 1200 else none)
+		if step % 40 == 0:
+			var out := people.strollers.map(func(s: Pedestrians.Stroller) -> Array: return [s.at.x, s.at.y, s.holding, s.sit_left > 0.0])
+			out.sort_custom(func(p: Array, q: Array) -> bool: return p[0] < q[0] or (p[0] == q[0] and p[1] < q[1]))
+			seen.append(out)
+	return seen
 
 
 func _stages(ids: Array) -> Array:

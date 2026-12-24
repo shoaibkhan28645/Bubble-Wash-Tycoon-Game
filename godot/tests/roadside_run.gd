@@ -1,7 +1,8 @@
 extends SceneTree
 ## Plays the whole of Roadside with the autopilot (every pad on offer, not just the trial's), on a fake clock, and
 ## prints when each pad was bought next to when the web game's bot bought it (tests/web_bot_times.json), with a line
-## a minute on how it's going. No pass or fail yet: the exit test will hold it to 10% of the web bot.
+## a minute on how it's going. One game says little (the web bot's own games differ by up to ten minutes): the exit test,
+## `npm run godot:pads`, plays eight and holds their mean to within 10% of the web bot's.
 ##   godot --headless --script res://tests/roadside_run.gd      (MINUTES=60, SEED=7 change the run)
 
 const DT := 1.0 / 30.0
@@ -48,9 +49,17 @@ func _init() -> void:
 	var last_takings := {}
 	var last_jobs := 0.0
 	var boosted := false
+	# Seconds spent on each thing this minute (what the autopilot goes for).
+	var spent := {}
+	var upgrades_seen := 0
 	while t < minutes * 60.0 and state.unlocked.size() < Data.pads.size():
 		rules.step(DT, pilot.move(DT))
 		rules.fx.clear()
+		var doing: String = pilot._choice.get("why", "none")
+		spent[doing] = spent.get(doing, 0.0) + DT
+		while upgrades_seen < pilot.record.upgrades.size():
+			print("%5.2f min  upgrade %s" % [t / 60.0, pilot.record.upgrades[upgrades_seen]])
+			upgrades_seen += 1
 		if trace.size() == 2 and t / 60.0 >= float(trace[0]) and t / 60.0 <= float(trace[1]) and pilot._choice.get("why", "") != last_why:
 			last_why = pilot._choice.get("why", "")
 			print("%5.2f min  -> %s  (cash %.0f, piles %s, next %s owes %.0f)" % [t / 60.0, last_why, state.cash, state.piles, rules.pads.current.get("id", "-"), rules.pads.owed() if not rules.pads.current.is_empty() else 0.0])
@@ -90,6 +99,10 @@ func _init() -> void:
 				paid[k] = roundf(rules.takings[k] - last_takings.get(k, 0.0))
 			print("              paid this minute: ", paid)
 			last_takings = rules.takings.duplicate()
+			for k in spent:
+				spent[k] = snappedf(spent[k], 0.1)
+			print("              seconds spent: ", JSON.stringify(spent))
+			spent = {}
 			last_jobs = rules.jobs_paid
 	var tally := {}
 	for key: String in pilot.record.upgrades:

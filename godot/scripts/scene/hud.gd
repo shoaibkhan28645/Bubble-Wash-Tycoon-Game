@@ -608,3 +608,8 @@ func _safe_top() -> float:
 		return 0.0
 	var view := get_viewport_rect().size if is_inside_tree() else Vector2(720, 1280)
 	return maxf(0.0, safe.position.y * view.y / window.y)
+
+
+## How far down the screen the bars at its top reach (screen units): the cash, and the goals bar when it shows.
+func top_band() -> float:
+	return maxf(_safe_top() + 56.0 * UiTheme.PX, goals.bottom())

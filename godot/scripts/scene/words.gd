@@ -3,6 +3,10 @@ class_name Words
 ## words ("Walk +5%"), a contract's task ("Wash 8 SUVs"), a time left ("12:05").
 
 const TEXT := {
+	"jobSpill": "Spilled soap",
+	"jobSnacks": "Trucker snacks",
+	"jobDriver": "Lost driver",
+	"jobPolish": "VIP polish",
 	"m_privateJets": "Grant every wish of {n} stars",
 	"m_routes": "Fly {n} Mogul Air trips",
 	"m_crates": "Load {n} crates onto freighters",

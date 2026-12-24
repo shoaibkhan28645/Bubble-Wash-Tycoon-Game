@@ -14,6 +14,8 @@ var _buttons := {}
 var _calendar: PanelContainer
 var _calendar_grid: GridContainer
 var _calendar_button: Button
+## The calendar is open because it was offered (not from its button).
+var _offered := false
 var _missions: PanelContainer
 var _mission_list: VBoxContainer
 var _shown := ""
@@ -91,9 +93,13 @@ func update(dt: float) -> void:
 		var b: Button = _buttons[action].button
 		b.pivot_offset = b.size / 2
 		b.scale = Vector2.ONE * (pulse if (_buttons[action].badge as Control).visible else 1.0)
-	# The calendar offered as a session opens.
+	# The calendar offered as a session opens; taken some other way (the autopilot), it closes again.
 	if _rules.calendar_offer and not _calendar.visible:
 		open_calendar()
+		_offered = true
+	elif _offered and not _rules.calendar_offer:
+		_offered = false
+		_calendar.visible = false
 	if _missions.visible and Engine.get_process_frames() % 30 == 0:
 		_fill_missions()
 

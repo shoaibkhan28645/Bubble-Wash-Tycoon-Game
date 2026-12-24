@@ -262,3 +262,8 @@ func _place() -> void:
 	_bar.position = Vector2(10 * px, top)
 	_dialog.reset_size()
 	_dialog.position = (size - _dialog.size) / 2
+
+
+## Where the bar's lower edge is (screen units), or 0 while it's hidden.
+func bottom() -> float:
+	return _bar.position.y + _bar.size.y if _bar.visible else 0.0

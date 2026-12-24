@@ -88,6 +88,9 @@ var hint: Dictionary = {}
 var car_rects: Array[Rect2] = []
 ## Drivers out of their cars (the vending machine).
 var drivers: WaitingDrivers
+## The town going about its day: people strolling the pavements, and cars passing along Main Street.
+var strollers: Pedestrians
+var passing: PassingTraffic
 ## How wide a berth a driver on foot gives things (metres).
 const DRIVER_NAV_RADIUS := 0.3
 ## Every building's solid walls.
@@ -165,6 +168,8 @@ func _init(game_state: GameState, slice_only := true, rand: Callable = randf) ->
 	# and round the cars.
 	drivers = WaitingDrivers.new(layout, func(id: String) -> bool: return state.unlocked.has(id), _driver_path, func(at: Vector2) -> void: traffic.till.sell_snack(at), rand)
 	traffic.drivers = drivers
+	strollers = Pedestrians.new(layout.raw.get("walkways", []), Pedestrians.visits_of(layout), rand)
+	passing = PassingTraffic.new(pool, layout, rand)
 	staff = StaffSystem.new(layout, state, cash)
 	# Walk upgrades and perks add speed (and some only while carrying).
 	hero = HeroMotion.new(layout.player_start, Data.tuning.player, func() -> float: return Perks.boost_here(state, "walk") * (Perks.boost_here(state, "walkLoaded") if not hero_carry.stack.is_empty() else 1.0))
@@ -199,6 +204,7 @@ func _people() -> Array[Vector2]:
 	out.append_array(staff.positions())
 	out.append_array(traffic.mart.positions())
 	out.append_array(drivers.positions())
+	out.append_array(strollers.positions())
 	return out
 
 
@@ -235,6 +241,8 @@ func step(dt: float, move: Vector2) -> void:
 	hero_carry.update(dt)
 	# Washing a car, or working at a rush job (polishing the VIP car).
 	hero.scrubbing = traffic.update(dt, _work, supplies)
+	passing.update(dt, strollers.positions())
+	strollers.update(dt, car_rects)
 	if cash.update(hero.position, true):
 		flag("collected")
 	_update_jobs(dt)
