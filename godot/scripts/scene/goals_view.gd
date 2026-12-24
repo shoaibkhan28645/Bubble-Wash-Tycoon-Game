@@ -15,6 +15,8 @@ var _dialog: Sheet
 var _sheets: Sheet.Layer
 ## Its words changed (and so how wide it would like to be).
 signal changed
+## A goal's gems were taken.
+signal claimed(id: String, gems: int)
 ## The counters: on a screen held sideways the bar has the room up to them.
 var beside: Control
 var _stars: Label
@@ -195,7 +197,9 @@ func _fill_list() -> void:
 			claim.disabled = not done
 			var id: String = goal.id
 			claim.pressed.connect(func() -> void:
-				TownGoals.claim_goal(_state, id)
+				var gems := TownGoals.claim_goal(_state, id)
+				if gems > 0:
+					claimed.emit(id, gems)
 				_fill_list())
 		row.add_child(claim)
 		_list.add_child(row)

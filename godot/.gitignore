@@ -14,3 +14,5 @@ build/
 android/
 # Written by `npm run godot:golden` from the web game's rules
 tests/golden/
+# Built by `npm run godot:plugins`
+addons/*/bin/

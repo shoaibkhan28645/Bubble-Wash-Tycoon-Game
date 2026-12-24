@@ -84,6 +84,19 @@ never in a new player's first five minutes and at least three minutes after any 
 `backend`: until one is put in, the game offers no ads and boosts cost gems. `--pretend-ads` (test runs only) puts in
 one whose ads are over at once.
 
+On Android the backend is `AdMob` (`scripts/platform/admob.gd`): Google's consent form first where the law wants one,
+and no ad asked for until that's settled; then one ad of each kind kept loaded. It talks to Poing Studios' Android
+library, which `npm run godot:plugins` builds from source into `addons/tycoon_services/bin` (it needs the Android SDK
+in `ANDROID_HOME` and JDK 17 in `JAVA_HOME`); the export plugin beside it puts it into the build. A build without the
+library works, and offers no ads. The ads are Google's test ads until the project settings hold real ids
+(`tycoon/ads/app_id`, and `tycoon/ads/units` with `rewarded` and `interstitial`): never tap real ones while testing.
+`tests/admob_test.gd` runs all of it against a stand-in for the library.
+
+## Analytics
+
+`Stats` (`scripts/rules/stats.gd`) tells its `backend` the steps a player reaches, each once, and what they do in the
+shop and with ads, by the web game's names. Nothing is sent until a backend is put in.
+
 ## Tests
 
 `npm run godot:test` checks the GDScript rules against the web game's (golden cases written by

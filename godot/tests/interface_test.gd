@@ -221,7 +221,7 @@ func _check_top() -> void:
 
 ## A suggestion opens the shop on what it's about.
 func _check_nudge() -> void:
-	_game.rules.nudge = {"kind": "carry", "text": "Hands full?", "item": "royal", "tab": "outfit"}
+	_game.rules.nudge = {"kind": "carry", "text": "Hands full?", "item": "royal", "tab": "outfit", "offer": "buy"}
 	_game._show_story()
 	_expect(_hud()._nudge.visible and _hud().blocks(_hud()._nudge.get_global_rect().get_center()), "a suggestion shows, and takes its tap")
 	_hud()._nudge.pressed.emit()

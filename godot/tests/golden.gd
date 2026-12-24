@@ -205,6 +205,10 @@ func _next_rank(a: Array) -> Variant:
 	return null if next.is_empty() else [next.rank.id, next.progress]
 
 
+func _pad_step(a: Array) -> Variant:
+	return Stats.pad_step(a[0], a[1], a[2])
+
+
 func _stop_status(a: Array) -> Variant:
 	var state := GameState.new()
 	state.current_town = a[0]

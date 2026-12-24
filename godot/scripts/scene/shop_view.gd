@@ -114,6 +114,7 @@ func open(tab := "today", item := "") -> void:
 	if visible:
 		return
 	_rules.enter_shop()
+	_rules.stats.event("shop_opened", {"town": _state.current_town, "tab": tab})
 	_worn_at_open = (_state.wardrobe.equipped as Dictionary).duplicate()
 	_dresser.pose()
 	visible = true
@@ -142,11 +143,11 @@ func close() -> void:
 	var changed: Array = Wardrobe.WORN_SLOTS.filter(func(slot: String) -> bool:
 		var now: Dictionary = Wardrobe.equipped(_state, slot)
 		return not now.is_empty() and now.id != _worn_at_open.get(slot, ""))
-	if changed.size() <= 2:
-		for slot: String in changed:
-			var item := Wardrobe.equipped(_state, slot)
-			if item.has("perk"):
-				_rules.toasts.append("👕 " + Words.t("perkNowWorn", {"name": item.name, "perk": Words.perk_short(_perk_now(item))}))
+	for slot: String in changed:
+		var item := Wardrobe.equipped(_state, slot)
+		_rules.stats.event("item_equipped", {"item_id": item.id, "slot": slot, "town": _state.current_town})
+		if item.has("perk") and changed.size() <= 2:
+			_rules.toasts.append("👕 " + Words.t("perkNowWorn", {"name": item.name, "perk": Words.perk_short(_perk_now(item))}))
 
 
 ## The first showing of each part costs a moment: the loading screen covers it. (The 3D picture stays the town's.)
@@ -751,12 +752,14 @@ func _buy(item: Dictionary) -> void:
 	if Wardrobe.buy(_state, item.id, _rules.today()) != "bought":
 		return
 	_rules.check_earned()
+	_rules.stats.event("item_bought", {"item_id": item.id, "slot": item.slot, "rarity": item.rarity, "gems": item.gems, "town": _state.current_town})
 	_cheer("confetti", "🛍️ %s%s" % [Words.t("shopBought", {"name": item.name}), " " + Words.perk_short(item.perk) if item.has("perk") else ""])
 
 
 func _level_up(item: Dictionary) -> void:
 	if not Wardrobe.level_up(_state, item.id):
 		return
+	_rules.stats.event("item_leveled", {"item_id": item.id, "level": Wardrobe.item_level(_state, item.id), "town": _state.current_town})
 	_cheer("sparkle", "⭐ " + Words.t("levelReached", {"name": item.name, "level": Wardrobe.item_level(_state, item.id)}))
 
 
@@ -1058,6 +1061,7 @@ func _fill_loadouts() -> void:
 		row.add_theme_constant_override("separation", int(8 * px))
 		var wear := _use_button(Words.t("loadoutWorn" if worn else "loadoutWear"), func() -> void:
 			if Wardrobe.wear_loadout(_state, i):
+				_rules.stats.event("loadout_worn", {"town": town, "auto": 0})
 				_changed()
 			_try_on()
 			_fill(), worn)

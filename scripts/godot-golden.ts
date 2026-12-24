@@ -14,6 +14,7 @@ import { nextRank, rankFor, perk as rankPerk, townValue } from '../src/systems/c
 import { JOURNEY, previousStop, stopStatus } from '../src/systems/journey';
 import { itemFor } from '../src/systems/suggestions';
 import { interstitialAllowed } from '../src/systems/ads';
+import { padStep } from '../src/systems/progress';
 import { claimContract, countTask, refreshBoard, tasksFor } from '../src/systems/contracts';
 import { checkGoals, goalProgress } from '../src/systems/townGoals';
 import { town, SHOP } from '../src/core/config';
@@ -430,6 +431,9 @@ for (const ends of [[], [5], [9, 3, 7], [4, 4]]) {
     const next = nextRank({ ...newGame(), counts: { bestNetWorth: worth } });
     add('next_rank', [worth], next && [next.rank.id, next.progress]);
   }
+  for (const at of ['roadside', 'willowbrook'])
+    for (const [pad, effects] of [['register', undefined], ['washer', {}], ['mart', undefined], ['bay2', undefined], ['truck', { travel: 'willowbrook' }], ['x', { travel: 'nowhere' }], ['last', { endOfContent: true }]] as const)
+      add('pad_step', [at, pad, effects ?? {}], padStep(at, pad, effects as never) ?? '');
   // The journey: where every town stands, whichever the hero's in, owns, has bought the land for, and this build has.
   for (const here of ['roadside', 'willowbrook'])
     for (const owned of [[], ['roadside'], ['willowbrook', 'starlight']])

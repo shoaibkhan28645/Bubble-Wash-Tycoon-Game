@@ -53,6 +53,22 @@ func poll() -> void:
 		_task = WorkerThreadPool.add_task(func() -> void: _result = _read(number))
 
 
+## Seconds since the game's process started (just after the tap on its icon), or -1 where the system won't say: how much
+## later than it the `cat` that reads this started, as the system counts both. Takes a few milliseconds.
+static func seconds_running() -> float:
+	var out := []
+	if OS.execute("cat", ["/proc/%d/stat" % OS.get_process_id(), "/proc/self/stat"], out) != 0:
+		return -1.0
+	var started := PackedFloat64Array()
+	for line in String(out[0]).strip_edges().split("\n"):
+		# (The name comes second, in brackets, and may hold spaces; the start is the 22nd, in hundredths of a second.)
+		var fields := line.substr(line.rfind(")") + 2).split(" ")
+		if fields.size() < 20:
+			return -1.0
+		started.append(float(fields[19]))
+	return (started[1] - started[0]) / 100.0 if started.size() == 2 else -1.0
+
+
 ## Waits for the reading in hand to finish (when the game is closing).
 func finish() -> void:
 	if _task != -1:

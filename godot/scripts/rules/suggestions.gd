@@ -32,7 +32,7 @@ func lost_customer() -> void:
 
 
 ## `full`: the hero can't carry more; `free`: nothing's on screen, and the free starter pick isn't still to come.
-## A suggestion to show, {"kind", "text", "item" (its id), "tab" (the shop's)}, or {}.
+## A suggestion to show, {"kind", "text", "item" (its id), "tab" (the shop's), "offer" ("owned", "buy" or "save")}, or {}.
 func update(dt: float, full: bool, free: bool, today: String) -> Dictionary:
 	_clock += dt
 	_full_for = _full_for + dt if full else 0.0
@@ -52,7 +52,7 @@ func update(dt: float, full: bool, free: bool, today: String) -> Dictionary:
 		_done[need[0]] = true
 		var found := item_for(_state, need[2], today)
 		if not found.is_empty():
-			return _suggest(need[0], _offer_text(Words.t(need[3]), found, today), found.item)
+			return _suggest(need[0], _offer_text(Words.t(need[3]), found, today), found.item, found.offer)
 	# A minute into a town: something owned that's made for it, not worn.
 	if _clock > AFTER_SECONDS + 15.0 and not _done.has("town"):
 		_done.town = true
@@ -66,13 +66,13 @@ func update(dt: float, full: bool, free: bool, today: String) -> Dictionary:
 			var item: Dictionary = Wardrobe.items.get(missing[0], {}) if missing.size() == 1 else {}
 			if not item.is_empty() and Wardrobe.for_sale(item) and Wardrobe.price_of(_state, item.id, today) <= _state.gems:
 				_done.set = true
-				return _suggest("set", Words.t("nudgeSet", {"set": of_set.name, "item": item.name, "gems": Wardrobe.price_of(_state, item.id, today)}), item)
+				return _suggest("set", Words.t("nudgeSet", {"set": of_set.name, "item": item.name, "gems": Wardrobe.price_of(_state, item.id, today)}), item, "buy")
 	return {}
 
 
-func _suggest(kind: String, text: String, item: Dictionary) -> Dictionary:
+func _suggest(kind: String, text: String, item: Dictionary, offer := "owned") -> Dictionary:
 	_last = _clock
-	return {"kind": kind, "text": text, "item": item.id, "tab": item.slot}
+	return {"kind": kind, "text": text, "item": item.id, "tab": item.slot, "offer": offer}
 
 
 ## The best thing to wear for a perk in this town: the strongest owned but not worn ("owned"); else the cheapest, if

@@ -2,7 +2,7 @@
 // and fails if anything it needs was left out: a file Godot finds in its own cache here can be missing from the APK.
 //   GODOT=<binary> node scripts/godot-apk.mjs [name.apk]   (signing: GODOT_ANDROID_KEYSTORE_RELEASE_PATH, _USER, _PASSWORD)
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -17,7 +17,14 @@ const BAD = /SCRIPT ERROR|Resource file not found|Failed loading|Can't load|Cann
 const bad = (text) => [...new Set(text.split('\n').filter((line) => BAD.test(line)))];
 
 run(GODOT, ['--headless', '--import'], 'godot', 300);
-const made = run(GODOT, ['--headless', '--export-release', 'Android', apk], 'godot', 300);
+// Godot's Android project, put in place once for each version of Godot (not committed).
+const version = run(GODOT, ['--version'], '.', 30).text.trim().split('.').slice(0, 4).join('.');
+const template = 'godot/android/.build_version';
+const fresh = !existsSync(template) || readFileSync(template, 'utf8').trim() !== version;
+const LIBRARIES = 'godot/addons/tycoon_services/bin';
+if (!existsSync(LIBRARIES)) console.warn(`No ${LIBRARIES}: this build has no ads (npm run godot:plugins makes it)`);
+// (The first build downloads Google's libraries.)
+const made = run(GODOT, ['--headless', ...(fresh ? ['--install-android-build-template'] : []), '--export-release', 'Android', apk], 'godot', 1500);
 if (made.code !== 0 || bad(made.text).length > 0) {
   console.error(bad(made.text).join('\n') || made.text.slice(-2000));
   process.exit(1);

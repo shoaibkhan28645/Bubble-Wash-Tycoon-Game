@@ -42,6 +42,8 @@ class Pretend:
 
 
 var backend := Backend.new()
+## Told of each ad once it's over: what for (a reward id, or "between_screens"), and whether it was watched, or shown.
+var told: Callable = func(_what: String, _ok: bool) -> void: pass
 ## An ad is playing (one at a time).
 var busy := false
 var _play_seconds: Callable
@@ -79,6 +81,7 @@ func rewarded(reward_id: String, done: Callable) -> void:
 	busy = true
 	backend.show_rewarded(reward_id, _once(func(watched: bool) -> void:
 		_last_ad = _now.call()
+		told.call(reward_id, watched)
 		done.call(watched)))
 
 
@@ -90,7 +93,8 @@ func between_screens() -> void:
 	busy = true
 	backend.show_interstitial(_once(func(shown: bool) -> void:
 		if shown:
-			_last_ad = _now.call()))
+			_last_ad = _now.call()
+		told.call("between_screens", shown)))
 
 
 ## What a backend calls when an ad's over: `over` runs the first time only.

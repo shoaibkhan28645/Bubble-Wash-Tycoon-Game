@@ -114,6 +114,10 @@ func _ready() -> void:
 	rules = RoadsideRules.new(state, false)
 	if test_run and args.has("--pretend-ads"):
 		rules.ads.backend = Ads.Pretend.new()
+	elif not test_run:
+		var admob := AdMob.start(get_tree(), ProjectSettings.get_setting("tycoon/ads/units", {}), _note)
+		if admob != null:
+			rules.ads.backend = admob
 	for arg in args:
 		if test_run and arg.begins_with("--hero="):
 			var at := arg.trim_prefix("--hero=").split_floats(",")
@@ -152,6 +156,11 @@ func _ready() -> void:
 		rules.story.close_news()
 		_pause_between()
 	hud.on_paused = _pause_between
+	hud.goals.claimed.connect(func(id: String, gems: int) -> void: rules.stats.event("goal_claimed", {"goal_id": id, "town": state.current_town, "gems": gems}))
+	var ads := rules.ads.backend as AdMob
+	if ads != null:
+		hud.on_privacy = ads.change_consent
+		hud.privacy_out = ads.can_change_consent
 	hud.ads_out = rules.ads.has_rewarded
 	hud.on_double = func(cash: float) -> void:
 		hud.shop.watch("double-offline-cash", func() -> void: rules.double_offline(cash))
@@ -379,6 +388,10 @@ func _warm_frame() -> void:
 	fade.tween_callback(_loading.queue_free)
 	sounds.music("roadside")
 	_note("ready")
+	var engine := Time.get_ticks_msec() / 1000.0
+	WorkerThreadPool.add_task(func() -> void:
+		var since := MemoryProbe.seconds_running()
+		print("playable %s after the tap (%.1f s of it since Godot started)" % ["%.1f s" % since if since >= 0.0 else "an unknown time", engine]))
 	# The rest of the town's models are read in the background while the first pads are built.
 	BuildingView.read_ahead()
 	dresser.read_ahead()
@@ -856,7 +869,10 @@ func _show_story() -> void:
 	if not rules.nudge.is_empty():
 		var nudge := rules.nudge
 		rules.nudge = {}
+		var about := {"kind": nudge.kind, "item_id": nudge.item, "offer": nudge.offer, "town": state.current_town}
+		rules.stats.event("nudge_shown", about)
 		hud.suggest(nudge.text, func() -> void:
+			rules.stats.event("nudge_tapped", about)
 			joystick.reset()
 			sounds.play("click")
 			hud.shop.open(nudge.tab, nudge.item))

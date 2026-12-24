@@ -128,6 +128,7 @@ var suggestions: Suggestions
 ## Rush job pay so far this session.
 var jobs_paid := 0.0
 var ads: Ads
+var stats := Stats.new()
 ## A golden job's pay the hero may have again, for an ad or gems (0: no offer now); the scene asks.
 var double_offer := 0.0
 const DOUBLE_DELAY := 1.2
@@ -204,6 +205,7 @@ func _init(game_state: GameState, slice_only := true, rand: Callable = randf) ->
 	_rand = rand
 	goals_open = TownGoals.all_done(state)
 	ads = Ads.new(func() -> float: return state.play_seconds)
+	ads.told = func(what: String, ok: bool) -> void: stats.event("ad_shown" if ok else "ad_missed", {"ad_for": what, "town": state.current_town})
 	jobs = JobBoard.new(Data.jobs.jobs, Data.jobs.tuning, rand)
 	_last_cash = state.cash
 	pads = PadSystem.new(layout, Data.tuning.pads, state, fx, _on_built, _on_started, func(id: String) -> bool: return not _slice_only or SLICE_PADS.has(id))
@@ -347,6 +349,7 @@ func _update_town(dt: float) -> void:
 		if not _starter_offered and Wardrobe.starter_offer_due(state, Guide.tutorial_active(state), _calm, clock):
 			_starter_offered = true
 			starter_offer = Wardrobe.STARTER_PICKS.duplicate()
+			stats.event("starter_offered", {"town": state.current_town})
 	_rank_timer -= dt
 	if _rank_timer <= 0.0:
 		_rank_timer = RANK_CHECK_SECONDS
@@ -378,6 +381,7 @@ func _something_open() -> bool:
 ## The player picked their free starter item (one of `starter_offer`).
 func pick_starter(id: String) -> void:
 	if Wardrobe.pick_starter(state, id):
+		stats.event("starter_picked", {"item_id": id, "town": state.current_town})
 		fx.sound("reward")
 		save_asked = true
 	starter_offer = []
@@ -416,6 +420,7 @@ func _wear_loadout_here() -> void:
 	var i := Wardrobe.auto_loadout(state, state.current_town)
 	if i >= 0 and not Wardrobe.loadout_worn(state, i) and Wardrobe.wear_loadout(state, i):
 		toasts.append("👕 " + Words.t("loadoutOn", {"name": state.wardrobe.loadouts[i].name}))
+		stats.event("loadout_worn", {"town": state.current_town, "auto": 1})
 		save_asked = true
 
 
@@ -699,6 +704,7 @@ func flag(name: String) -> void:
 	if not state.flags.has(name):
 		state.flags.append(name)
 		save_asked = true
+		stats.progress({"washed": "first_wash", "collected": "first_cash"}.get(name, ""))
 
 
 ## Who is working each station this frame: the player, staff, or both (the faster counts).
@@ -764,6 +770,7 @@ func _on_paid(paid: Dictionary) -> void:
 
 func _on_built(id: String) -> void:
 	_add_built(id, true)
+	stats.progress(Stats.pad_step(state.current_town, id, Data.pad_by_id(id).get("effects", {})))
 	_refit()
 	# The truck to the next town. (That town isn't in this version yet: the web game's end of content.)
 	if Data.pad_by_id(id).get("effects", {}).has("travel"):

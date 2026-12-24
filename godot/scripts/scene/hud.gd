@@ -77,6 +77,10 @@ var on_double: Callable = func(_cash: float) -> void: pass
 var on_paused: Callable = func() -> void: pass
 ## Whether ads for rewards can be offered.
 var ads_out: Callable = func() -> bool: return false
+## The settings' "Ad privacy choices": whether it shows, and what it does.
+var privacy_out: Callable = func() -> bool: return false
+var on_privacy: Callable = func() -> void: pass
+var _privacy: Button
 var _welcome_twice: Button
 var _welcome_made := 0.0
 var _board: Sheet
@@ -329,6 +333,12 @@ func _build_settings() -> void:
 		set_autopilot(true)
 		on_phone_test.call())
 	_panel.body.add_child(test)
+	_privacy = Sheet.button("Ad privacy choices")
+	_privacy.pressed.connect(func() -> void:
+		_panel.close()
+		on_privacy.call())
+	_privacy.visible = false
+	_panel.body.add_child(_privacy)
 	_crash_note = UiTheme.label("The game closed by itself last time.\nCopy its log and send it over.", 13, UiTheme.PINK_DEEP, false)
 	_crash_note.visible = false
 	_panel.body.add_child(_crash_note)
@@ -343,6 +353,7 @@ func _build_settings() -> void:
 		if _panel.visible:
 			_panel.close()
 		else:
+			_privacy.visible = privacy_out.call()
 			_panel.open())
 
 

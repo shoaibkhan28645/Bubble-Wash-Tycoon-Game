@@ -50,6 +50,8 @@ func _slice() -> Array[String]:
 	var state := GameState.new()
 	_played = state
 	var rules := RoadsideRules.new(state)
+	var kept := Stats.Kept.new()
+	rules.stats.backend = kept
 	var pilot := Autopilot.new(rules)
 	var built := {}
 	var angry := 0
@@ -93,6 +95,9 @@ func _slice() -> Array[String]:
 		failures.append("slice: stars fell to %.2f" % state.stars)
 	if not state.has_flag("washed") or not state.has_flag("collected"):
 		failures.append("slice: the tutorial's first steps never happened")
+	var steps := kept.sent.filter(func(e: Array) -> bool: return e[0] == "progression_completed").map(func(e: Array) -> String: return e[1].step_id)
+	if steps != ["first_wash", "first_cash", "first_build", "first_helper"]:
+		failures.append("slice: the steps told to the analytics were %s" % [steps])
 	return failures
 
 
@@ -166,6 +171,11 @@ func _ads() -> Array[String]:
 	state.contracts.slots = [{"kind": Data.contracts.kinds[0].id, "goal": 5, "progress": 5, "endsAt": 0.0, "cash": 100.0, "gems": 0}]
 	state.cash = 0.0
 	rules.claim_contract(0, true)
+	var kept := Stats.Kept.new()
+	rules.stats.backend = kept
+	rules.ads.backend = Ads.Pretend.new()
+	rules.ads.rewarded("gems", func(_ok: bool) -> void: pass)
+	expect.call(kept.sent == [["ad_shown", {"ad_for": "gems", "town": "roadside"}]], "an ad watched is told to the analytics (%s)" % [kept.sent])
 	expect.call(state.cash == 200.0 and not Contracts.can_double(state, rules.today()), "a contract twice over, once a day (%s)" % state.cash)
 	print("ads: %d failed" % failures.size())
 	return failures
