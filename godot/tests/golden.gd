@@ -276,6 +276,25 @@ func _next_gift(_a: Array) -> Variant:
 	return out
 
 
+func _finish_gems(a: Array) -> Variant:
+	return Construction.finish_gems(a[0])
+
+
+func _halve_build(a: Array) -> Variant:
+	var build: Dictionary = a[0].duplicate()
+	var now: float = a[1]
+	var first := Construction.halve(build, now)
+	var after := build.duplicate()
+	return [first, after, Construction.seconds_left(build, now), Construction.halve(build, now + 1000.0), build]
+
+
+func _soonest_build(a: Array) -> Variant:
+	var g := GameState.new()
+	for i in a[0].size():
+		g.building["pad%d" % i] = {"endsAt": a[0][i], "halved": false}
+	return Construction.soonest(g)
+
+
 func _shop_run(a: Array) -> Variant:
 	var g := GameState.new()
 	var log: Array = []

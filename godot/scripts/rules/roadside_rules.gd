@@ -29,6 +29,8 @@ const BOARD_SPOT_RADIUS := 0.9
 const TOWN_CHECK_SECONDS := 0.5
 const RANK_CHECK_SECONDS := 1.0
 const EARN_CHECK_SECONDS := 2.0
+## A town's own loadout goes on by itself this long after arriving.
+const AUTO_LOADOUT_SECONDS := 1.5
 ## What the player can't walk through, per building: half width, half depth, and an offset from where it's built.
 const BAY_WALLS := [[0.2, 2.48, -2.0, 0.1], [0.2, 2.48, 2.0, 0.1], [0.22, 0.42, -1.95, 1.55]]
 ## (The web game's src/systems/buildings.ts SOLID.)
@@ -75,6 +77,13 @@ var supplies: Supplies
 var jobs: JobBoard
 ## A panel or card is open on screen (the scene says): rush jobs wait meanwhile, countdown and all.
 var panel_open := false
+## The shop's gem boosts.
+var boosts: Boosts
+## The ground this town's decorations take (solid to the hero only), and what they were worked out for.
+var decor_solids: Array[Rect2] = []
+var _decor_seen := -1
+## The town's own loadout was looked for (once a visit).
+var _auto_checked := false
 ## The town's story: beats told on cards (the scene shows `story.news`; closing one calls story.close_news()).
 var story: Story
 ## Built pads still to be shown by the scene, in build order: [{"id", "animate"}].
@@ -186,6 +195,7 @@ func _init(game_state: GameState, slice_only := true, rand: Callable = randf) ->
 	_last_cash = state.cash
 	pads = PadSystem.new(layout, Data.tuning.pads, state, fx, _on_built, _on_started, func(id: String) -> bool: return not _slice_only or SLICE_PADS.has(id))
 	upgrades = UpgradeSystem.new(layout, state, fx, _on_upgrade)
+	boosts = Boosts.new(state, traffic.arrivals, supplies, pads)
 	# Mabel's gift: double-speed washing (the ad boost's) while it lasts.
 	story = Story.new(Data.town_id, Data.story, state, traffic.arrivals, flag, func(seconds: float) -> void:
 		state.boost_seconds = maxf(state.boost_seconds, seconds)
@@ -233,6 +243,10 @@ func step(dt: float, move: Vector2) -> void:
 	blocking.append_array(_fixed)
 	blocking.append_array(car_rects)
 	blocking.append_array(job_solids())
+	if _decor_seen != Perks.changes:
+		_decor_seen = Perks.changes
+		_place_decor()
+	blocking.append_array(decor_solids)
 	hero.update(dt, move, blocking, walkable)
 	pads.update(dt, hero.position)
 	upgrades.update(hero.position)
@@ -260,6 +274,9 @@ func step(dt: float, move: Vector2) -> void:
 		# A new day: fresh missions.
 		if Daily.roll_day(state, _today):
 			save_asked = true
+		Wardrobe.roll_featured(state, _today)
+	boosts.update(dt)
+	_wear_loadout_here()
 	_update_day_car()
 	_update_town(dt)
 	_build_timer -= dt
@@ -306,6 +323,7 @@ func _update_town(dt: float) -> void:
 	_earn_timer -= dt
 	if _earn_timer <= 0.0:
 		_earn_timer = EARN_CHECK_SECONDS
+		check_earned()
 		if not _starter_offered and Wardrobe.starter_offer_due(state, Guide.tutorial_active(state), _calm, clock):
 			_starter_offered = true
 			starter_offer = Wardrobe.STARTER_PICKS.duplicate()
@@ -343,6 +361,59 @@ func pick_starter(id: String) -> void:
 		fx.sound("reward")
 		save_asked = true
 	starter_offer = []
+
+
+## Hands over what's newly earned for the shop (a town finished, a rank, a ribbon, a whole set), with a cheer.
+func check_earned() -> void:
+	var got := Wardrobe.collect_earned(state)
+	if got.items.is_empty():
+		return
+	for item: Dictionary in got.items:
+		if not got.sets.any(func(s: Dictionary) -> bool: return s.reward == item.id):
+			toasts.append("🏅 " + Words.t("earnedItem", {"name": item.name}))
+	for s: Dictionary in got.sets:
+		toasts.append("📖 " + Words.t("setDone", {"set": s.name, "title": s.title}))
+	fx.sound("reward")
+	save_asked = true
+
+
+## Arriving in a town: its loadout goes on by itself, if one is set to.
+func _wear_loadout_here() -> void:
+	if _auto_checked or clock <= AUTO_LOADOUT_SECONDS:
+		return
+	_auto_checked = true
+	var i := Wardrobe.auto_loadout(state, state.current_town)
+	if i >= 0 and not Wardrobe.loadout_worn(state, i) and Wardrobe.wear_loadout(state, i):
+		toasts.append("👕 " + Words.t("loadoutOn", {"name": state.wardrobe.loadouts[i].name}))
+		save_asked = true
+
+
+## The ground this town's decorations take (half-widths across x and z, as an upright box once turned).
+func _place_decor() -> void:
+	decor_solids.clear()
+	for def: Dictionary in Wardrobe.town_decor(state, state.current_town):
+		if not def.has("solid"):
+			continue
+		var c := absf(cos(def.get("rot", 0.0)))
+		var s := absf(sin(def.get("rot", 0.0)))
+		var half := Vector2(c * def.solid[0] + s * def.solid[1], s * def.solid[0] + c * def.solid[1])
+		decor_solids.append(Geo.rect(def.x - half.x, def.x + half.x, def.z - half.y, def.z + half.y))
+
+
+## The shop is open for business (from the fuel attendant's pad), and has something new today that the gems
+## would buy (its button's dot).
+func shop_open() -> bool:
+	return Guide.side_button_open(state, "shop")
+
+
+func shop_dot() -> bool:
+	return shop_open() and state.wardrobe.seen != _today and Wardrobe.featured_affordable(state, _today)
+
+
+## The player opened the shop: today's things are picked, and seen.
+func enter_shop() -> void:
+	Wardrobe.roll_featured(state, _today)
+	state.wardrobe.seen = _today
 
 
 ## The player's local date ("" until the first check, a frame in).

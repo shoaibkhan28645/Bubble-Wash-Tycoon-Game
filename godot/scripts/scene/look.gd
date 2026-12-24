@@ -30,6 +30,8 @@ var pick := {"smoothing": 0, "resolution": 0, "shadows": 0, "textures": 0}
 ## guard), as it did on an Adreno 618 with Godot's own resolution scale.
 var smoothing_leaks := false
 var adaptive := AdaptiveResolution.new()
+## Drawn this many pixels across and down instead of the screen's (the shop's window; zero: the screen).
+var window := Vector2i.ZERO
 var _viewport: Viewport
 var _sun: DirectionalLight3D
 ## The shadow map's size (pixels square).
@@ -129,7 +131,7 @@ func apply(setting: String, option: Variant = null) -> void:
 			if _viewport is SubViewport:
 				# The 3D picture is drawn at this size, then stretched over the screen (see the scene's `view`).
 				_viewport.scaling_3d_scale = 1.0
-				(_viewport as SubViewport).size = Vector2i((Vector2(DisplayServer.window_get_size()) * _share(option)).round())
+				(_viewport as SubViewport).size = window if window != Vector2i.ZERO else Vector2i((Vector2(DisplayServer.window_get_size()) * _share(option)).round())
 			else:
 				_viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 				_viewport.scaling_3d_scale = _share(option)

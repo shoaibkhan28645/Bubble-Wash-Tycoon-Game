@@ -10,6 +10,7 @@ Needs Godot 4.7.2 with its export templates, the Android SDK (platform 36, build
 ```sh
 npm run dev                  # the web game, for the next step (in another terminal)
 npm run godot:scene          # exports the Roadside lot (code-built scenery) to godot/exported/
+npm run godot:wardrobe       # exports the Bubble Shop's hats and decorations, and their tile pictures, beside it
 npm run godot:sync           # copies data, models, sounds and fonts into godot/, ready for Godot
 npm run godot:apk            # exports godot/build/main-street-tycoon.apk, then plays what was packed to check nothing's missing
 ```
@@ -60,6 +61,13 @@ that won't open, is never written over (the game plays without saving).
 Offline earnings (`scripts/rules/offline.gd`, from `src/systems/offline.ts`) are paid at start for the time since the
 last save, and when the game comes back after 2 minutes or more in the background (Android often keeps it open), then
 saved at once so they're never paid twice. The game log notes each save and how long it took.
+
+## The Bubble Shop
+
+`ShopView` (`scripts/scene/shop_view.gd`) is the web's `src/ui/shopPanel.ts`: opening it points the 3D picture at the
+hero (`CloseUp`) and draws it only as big as the shop's window; a tab with no window draws no 3D at all. `Dresser`
+puts what's worn on the hero, the staff's polos and the lot, in the shop and out of it. The gem boosts are in
+`scripts/rules/boosts.gd`. Gems only for now: the ads that also pay for them come with the Android services.
 
 ## Tests
 

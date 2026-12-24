@@ -1,8 +1,8 @@
 // Copies what the Godot (Android) version shares with the web game into godot/: the game data, the models (unpacked
-// from meshopt, which Godot's importer doesn't read), the music and sounds, and the fonts. The web game stays the
+// from meshopt, which Godot's importer doesn't read), the music and sounds, the fonts, and the words. The web game stays the
 // one source: change a price or a model here, run this, and both versions have it. The copies are not committed.
 //   node scripts/sync-godot.mjs
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
@@ -35,6 +35,13 @@ for (const { from, to, keep } of SHARED) {
   cpSync(from, target, { recursive: true, filter: (src) => statSync(src).isDirectory() || keep(src) });
   console.log(`${from} -> ${target}: ${count(target)} files`);
 }
+
+// The game's words (the English table of src/ui/strings.ts), as data.
+const words = /^const EN = (\{.*?^\}) as const;/ms.exec(readFileSync('src/ui/strings.ts', 'utf8'));
+if (!words) throw new Error('No English table found in src/ui/strings.ts');
+const table = new Function(`return ${words[1]}`)();
+writeFileSync(join(GODOT, 'data', 'strings.json'), JSON.stringify(table, null, 1) + '\n');
+console.log(`src/ui/strings.ts -> ${join(GODOT, 'data', 'strings.json')}: ${Object.keys(table).length} strings`);
 
 const { count: unpacked } = await unpackModels(join(GODOT, 'models'));
 console.log(`Unpacked ${unpacked} models for Godot`);

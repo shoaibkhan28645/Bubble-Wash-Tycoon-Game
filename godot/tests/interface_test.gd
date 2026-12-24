@@ -1,6 +1,6 @@
 extends SceneTree
 ## Runs the real scene without a picture and checks the interface: every pop-up fits the screen held upright and
-## sideways, the back button closes what's open (and then leaves, saved), buying the truck shows the end card, and
+## sideways, so does every tab of the shop, the back button closes what's open (and then leaves, saved), buying the truck shows the end card, and
 ## nothing lays itself out for ever:
 ##   godot --headless --script res://tests/interface_test.gd -- --fresh --built=register,washer,bay2,pump1,mart
 
@@ -14,6 +14,7 @@ var _failures: Array[String] = []
 var _changes := {}
 var _steps: Array[Callable] = []
 var _at := 0
+var _played := 0.0
 
 
 func _init() -> void:
@@ -35,7 +36,17 @@ func _init() -> void:
 		_steps.append(func() -> void: _check_fits(size))
 		_steps.append(func() -> void:
 			_hud().sheets.warm(false)
+			_dress_up()
+			_hud().shop.open())
+		for tab: Array in ShopView.TABS:
+			_steps.append(func() -> void: _hud().shop._show_tab(tab[0]))
+			_steps.append(func() -> void: pass)
+			_steps.append(func() -> void: pass)
+			_steps.append(func() -> void: _check_shop(size, tab[0]))
+		_steps.append(func() -> void:
+			_hud().shop.close()
 			_game.set_process(true))
+	_steps.append(_buy)
 	_steps.append(_open_two)
 	_steps.append(_check_back)
 	_steps.append(func() -> void: _game.rules._on_built("truck"))
@@ -58,6 +69,7 @@ func _process(_dt: float) -> bool:
 	if _frame < WARM:
 		return false
 	if _frame == WARM:
+		_expect(_game._picture.visible and _game.camera.current and _game.look.window == Vector2i.ZERO, "the town shows once it's loaded")
 		# (Its own cards would come and go meanwhile.)
 		_game.rules.calendar_offer = false
 		_game.rules.starter_offer = []
@@ -96,7 +108,55 @@ func _check_fits(size: Vector2i) -> void:
 	var clear := UiTheme.clear_area(_hud().size).grow(0.5)
 	for sheet in _hud().sheets.opened():
 		_expect(clear.encloses(sheet.get_rect()), "%s: a pop-up doesn't fit: %s in %s" % [size, sheet.get_rect(), clear])
-	_expect(_hud().sheets.opened().size() == 9, "%s: %d pop-ups, not 9" % [size, _hud().sheets.opened().size()])
+	_expect(_hud().sheets.opened().size() == 10, "%s: %d pop-ups, not 10" % [size, _hud().sheets.opened().size()])
+
+
+## Things owned, worn and kept as a loadout, for the fullest shop there is.
+func _dress_up() -> void:
+	var state: GameState = _game.state
+	if state.play_seconds < 5000.0:
+		_played = state.play_seconds
+		state.play_seconds = 5000.0
+	for id in ["cap", "tan", "blower", "crown", "royal", "bubbles", "sponge"]:
+		if not state.wardrobe.owned.has(id):
+			state.wardrobe.owned.append(id)
+	Wardrobe.equip(state, "cap")
+	Wardrobe.save_loadout(state, 0, "Car wash", "roadside")
+
+
+## Every part of the shop is on the screen, clear of its cut-outs, and nothing on the shelves is wider than they are.
+func _check_shop(size: Vector2i, tab: String) -> void:
+	var shop := _hud().shop
+	var clear := UiTheme.clear_area(_hud().size).grow(0.5)
+	for part: Control in [shop._head, shop._tabs, shop._scroll, shop._foot, shop._caption, shop._window]:
+		if part.visible:
+			_expect(clear.encloses(part.get_rect()), "%s: the shop's %s tab doesn't fit: %s in %s" % [size, tab, part.get_rect(), clear])
+	_expect(shop._scroll.size.y >= 150.0, "%s: the shop's %s tab has only %.0f units of shelf" % [size, tab, shop._scroll.size.y])
+	_expect(shop._body.get_combined_minimum_size().x <= shop._scroll.size.x + 0.5, "%s: the shop's %s tab is too wide: %s of %s" % [size, tab, shop._body.get_combined_minimum_size().x, shop._scroll.size.x])
+	if shop._foot.visible:
+		_expect(shop._scroll.get_rect().end.y <= shop._foot.position.y + 0.5, "%s: the shop's %s tab runs under its button" % [size, tab])
+
+
+## Something bought in the shop is worn and paid for; the back button closes the shop, and the town's picture is back.
+func _buy() -> void:
+	var state: GameState = _game.state
+	var shop := _hud().shop
+	var gems := state.gems
+	state.gems = 1000
+	state.wardrobe.owned.erase("crown")
+	shop.open("hat", "crown")
+	_expect(_hud().panel_open() and _hud().blocks(Vector2(5, 5)), "the shop takes every tap")
+	_expect(not Wardrobe.owns(state, "crown") and Wardrobe.equipped(state, "hat").get("id", "") != "crown", "an unowned hat is only tried on")
+	_expect(_game.dresser._hero._hat.visible, "the hero shows it")
+	shop._buy(Wardrobe.items["crown"])
+	_expect(Wardrobe.equipped(state, "hat").get("id", "") == "crown" and state.gems < 1000, "a hat bought is worn and paid for")
+	_expect(_game.view3d.size.y < _game.get_viewport().size.y and not _game._picture.visible, "the close-up is drawn for the shop's window")
+	_press_back()
+	_expect(not shop.visible and _game._picture.visible and _game.camera.current, "back closes the shop, and the town shows again")
+	Wardrobe.unequip(state, "hat")
+	state.gems = gems
+	# (No starter pick is offered so early.)
+	state.play_seconds = _played
 
 
 func _open_two() -> void:

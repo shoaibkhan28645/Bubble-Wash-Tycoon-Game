@@ -23,6 +23,8 @@ static var _cached := {}
 static var _seen_state := 0
 static var _seen_at := -1.0
 static var _seen_town := ""
+## Goes up whenever something's bought, put on, taken off, put up or put away: what shows it looks again.
+static var changes := 0
 
 
 ## A perk at an item's level: each level past the first adds half of it again (+10%, +15%, +20%), or one more item.
@@ -34,14 +36,14 @@ static func leveled(perk: Dictionary, level: int) -> Dictionary:
 	return out
 
 
-## Every perk working: [{"id", "perk", "set"}], from the items worn or up and the whole sets.
+## Every perk working: [{"id", "name", "perk", "set"}], from the items worn or up and the whole sets.
 static func sources(state: GameState) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for item in Wardrobe.active_items(state):
 		if item.has("perk"):
-			out.append({"id": item.id, "perk": leveled(item.perk, Wardrobe.item_level(state, item.id)), "set": false})
+			out.append({"id": item.id, "name": item.name, "perk": leveled(item.perk, Wardrobe.item_level(state, item.id)), "set": false})
 	for s in Wardrobe.active_sets(state):
-		out.append({"id": s.id, "perk": s.bonus, "set": true})
+		out.append({"id": s.id, "name": s.name, "perk": s.bonus, "set": true})
 	return out
 
 
@@ -105,6 +107,12 @@ static func value(state: GameState, kind: String, town: String) -> float:
 ## Something worn (or the rank) changed: the next lookup works the perks out again.
 static func changed() -> void:
 	_seen_state = 0
+	changes += 1
+
+
+## The hero's pay perks here together pass the cap (the shop says so).
+static func pay_capped(state: GameState, town: String) -> bool:
+	return pay_lift(sources(state), town) > PAY_CAP
 
 
 ## A perk's total in the town being played (0: none).

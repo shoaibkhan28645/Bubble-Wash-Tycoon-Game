@@ -69,7 +69,12 @@ var sheets := Sheet.Layer.new()
 var goals: GoalsView
 ## The daily gift and missions buttons and pop-ups (the scene adds them: they need the rules).
 var daily: DailyView = null
+## The Bubble Shop (the scene adds it: it needs the rules and what dresses the hero).
+var shop: ShopView = null
 const TOAST_SECONDS := 3.0
+## Another message waiting lets this one go after this long.
+const TOAST_LEAST := 1.6
+var _toasts: Array[String] = []
 
 
 func _init(state: GameState, look: Look) -> void:
@@ -98,7 +103,7 @@ func blocks(at: Vector2) -> bool:
 	if _gear.get_global_rect().grow(8).has_point(at):
 		return true
 	# The pop-ups take every tap until they're closed.
-	if sheets.is_open():
+	if sheets.is_open() or shop_open():
 		return true
 	if upgrades.visible and upgrades.get_global_rect().has_point(at):
 		return true
@@ -109,6 +114,9 @@ func blocks(at: Vector2) -> bool:
 func back() -> bool:
 	if sheets.back():
 		return true
+	if shop_open():
+		shop.close()
+		return true
 	if upgrades.visible:
 		upgrades.close()
 		return true
@@ -118,8 +126,11 @@ func back() -> bool:
 func update(dt: float) -> void:
 	if _toast_seconds > 0.0:
 		_toast_seconds -= dt
+		_place_toast()
 		_toast.modulate.a = clampf(_toast_seconds / 0.5, 0.0, 1.0)
 		_toast.visible = _toast_seconds > 0.0
+	if not _toasts.is_empty() and _toast_seconds <= TOAST_SECONDS - TOAST_LEAST:
+		_say(_toasts.pop_front())
 	goals.update(dt)
 	if daily != null:
 		daily.update(dt)
@@ -306,7 +317,11 @@ func _build_welcome() -> void:
 
 ## A card or panel is open (rush jobs wait meanwhile).
 func panel_open() -> bool:
-	return sheets.is_open() or upgrades.visible
+	return sheets.is_open() or upgrades.visible or shop_open()
+
+
+func shop_open() -> bool:
+	return shop != null and shop.visible
 
 
 ## A story beat's card: `item` from Story.news ({"beat", ...}); `story` the town's story data (who's who).
@@ -330,10 +345,23 @@ func hide_card() -> void:
 	_card.close()
 
 
-## A short message for a few seconds ("🌟 Car of the Day: Fire truck! Pays 10×").
-func toast(text: String) -> void:
+## A short message for a few seconds ("🌟 Car of the Day: Fire truck! Pays 10×"); one after the other when several
+## come at once (`now`: straight away, in place of any other).
+func toast(text: String, now := false) -> void:
+	if not now and _toast_seconds > 0.0 and _toast_seconds > TOAST_SECONDS - TOAST_LEAST:
+		_toasts.append(text)
+		return
+	_say(text)
+
+
+func _say(text: String) -> void:
 	_toast.text = text
+	# (A long one is written smaller, to fit across.)
+	var room := size.x / UiTheme.PX - 16.0
+	_toast.add_theme_font_size_override("font_size", int(clampf(16.0 * room / maxf(1.0, UiTheme.width(text, 16)), 11.0, 16.0) * UiTheme.PX))
+	_toast.reset_size()
 	_toast.visible = true
+	_place_toast()
 	_toast.modulate.a = 1.0
 	_toast_seconds = TOAST_SECONDS
 
@@ -468,10 +496,14 @@ func _build_toast() -> void:
 	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_toast.visible = false
 	add_child(_toast)
-	# Under the cash counter (in portrait, under the goals bar too).
-	var place := func() -> void: _toast.position = Vector2((size.x - _toast.size.x) / 2, UiTheme.clear_area(size).position.y + (68.0 if size.x > size.y else 112.0) * UiTheme.PX)
-	_toast.resized.connect(place)
-	resized.connect(place)
+	_toast.resized.connect(_place_toast)
+	resized.connect(_place_toast)
+
+
+## Under the cash counter (in portrait, under the goals bar too); in the shop, clear of its tabs.
+func _place_toast() -> void:
+	var y := UiTheme.clear_area(size).position.y + (68.0 if size.x > size.y else 112.0) * UiTheme.PX
+	_toast.position = Vector2((size.x - _toast.size.x) / 2, shop.toast_at() if shop_open() else y)
 
 
 ## Adds the daily buttons and pop-ups, under the other cards.
@@ -481,11 +513,21 @@ func add_daily(view: DailyView) -> void:
 	move_child(view, goals.get_index())
 
 
+## Adds the shop: over everything but the pop-ups and the short messages.
+func add_shop(view: ShopView) -> void:
+	shop = view
+	add_child(view)
+	move_child(view, sheets.get_index())
+	move_child(_toast, view.get_index())
+
+
 ## Shows the panels once (the loading screen covers them), so their first showing doesn't stall a frame.
 func warm(on: bool) -> void:
 	sheets.warm(on)
 	_toast.visible = on
 	upgrades.visible = on
+	if shop != null:
+		shop.warm(on)
 
 
 ## The end of the last session's log (and this one's start): what the game noted before it stopped.

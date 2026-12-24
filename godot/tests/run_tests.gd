@@ -8,6 +8,8 @@ extends SceneTree
 ##    are handled as they should be; offline earnings are paid once.
 ##  - drivers: drivers waiting in a wash line get out for a can from the vending machine, and are back in time (the
 ##    web game's tests/waitingDrivers.test.ts).
+##  - shop: the gem boosts do what they cost, a decoration stands in the hero's way, a town's loadout goes on by
+##    itself, and what's only earned is handed over.
 ##  - passing: traffic along Main Street drives the whole way through, both ways, and only comes on where there's room.
 
 const DT := 1.0 / 30.0
@@ -24,6 +26,7 @@ func _init() -> void:
 	failures.append_array(_slice())
 	failures.append_array(_saves())
 	failures.append_array(_drivers())
+	failures.append_array(_shop())
 	failures.append_array(_passing())
 	for f in failures:
 		printerr("FAIL ", f)
@@ -84,6 +87,63 @@ func _slice() -> Array[String]:
 		failures.append("slice: stars fell to %.2f" % state.stars)
 	if not state.has_flag("washed") or not state.has_flag("collected"):
 		failures.append("slice: the tutorial's first steps never happened")
+	return failures
+
+
+func _shop() -> Array[String]:
+	var failures: Array[String] = []
+	var expect := func(ok: bool, what: String) -> void:
+		if not ok:
+			failures.append("shop: " + what)
+	WallClock.fake = 1765000000000.0
+	var state := GameState.new()
+	for pad in Data.pads.slice(0, 9):
+		state.unlocked.append(pad.id)
+	state.flags.append_array(["washed", "collected", "supplied", "upgraded", "fueled"])
+	state.gems = 100
+	Wardrobe.save_loadout(state, 0, "Plain", "roadside")
+	state.wardrobe.owned.append_array(["cap", "tubeman"])
+	Wardrobe.equip(state, "cap")
+	var rules := RoadsideRules.new(state, false)
+	var stand := func(seconds: float) -> void:
+		for i in roundi(seconds / DT):
+			rules.step(DT, Vector2.ZERO)
+			rules.fx.clear()
+	stand.call(1.0)
+	expect.call(not Wardrobe.equipped(state, "hat").is_empty(), "the hat is still on a second in")
+	stand.call(1.0)
+	expect.call(Wardrobe.equipped(state, "hat").is_empty() and rules.toasts.any(func(t: String) -> bool: return t.contains("Plain")), "the town's own loadout goes on by itself")
+	# Boosts: each costs its gems once, and only when it can be used.
+	var boosts := rules.boosts
+	expect.call(boosts.use("speed") and state.gems == 85 and state.boost_seconds == 180.0, "the speed boost costs 15 gems for 3 minutes")
+	expect.call(not boosts.use("speed") and state.gems == 85, "it can't be bought twice")
+	state.supplies["bay1.soap"] = 0.0
+	expect.call(boosts.use("refill") and state.gems == 80 and state.supplies["bay1.soap"] == rules.supplies.max_uses(), "the refill fills the soap up")
+	expect.call(not boosts.use("build") and state.gems == 80 and boosts.gems("build") == 0, "nothing being built: nothing to pay for")
+	state.building["dryer"] = {"endsAt": WallClock.now_ms() + 250000.0, "halved": false}
+	expect.call(boosts.gems("build") == 3 and boosts.use("build", true) and absf(boosts.left("build") - 125.0) < 0.01 and state.gems == 80, "an ad halves the building time")
+	expect.call(not boosts.use("build", true) and boosts.use("build") and state.gems == 78 and boosts.left("build") == 0.0, "gems finish it")
+	stand.call(1.0)
+	expect.call(state.unlocked.has("dryer"), "and it opens")
+	expect.call(boosts.use("convoy") and state.gems == 53 and not boosts.ready("convoy") and absf(boosts.left("convoy") - 600.0) < 0.01, "the convoy comes, then waits ten minutes")
+	# The last fifth of a pad.
+	var pad := rules.pads.current
+	state.cash = pad.cost * 0.79
+	expect.call(not boosts.use("finish"), "too far off to finish the pad")
+	state.cash = pad.cost * 0.81
+	expect.call(boosts.use("finish") and state.gems == 43 and state.cash == 0.0 and (state.unlocked.has(pad.id) or state.building.has(pad.id)), "gems pay the last bit of the pad")
+	# The Tube Dancer is solid, until it's put away.
+	expect.call(rules.decor_solids.size() == 1 and rules.decor_solids[0].has_point(Vector2(16.2, -11.2)), "a decoration takes its ground")
+	Wardrobe.toggle_decor(state, "tubeman")
+	stand.call(DT)
+	expect.call(rules.decor_solids.is_empty(), "put away, it doesn't")
+	# A set finished: its reward and title.
+	var s: Dictionary = Data.shop.sets[0]
+	state.wardrobe.owned.append_array(s.items)
+	rules.toasts.clear()
+	stand.call(2.1)
+	expect.call(Wardrobe.owns(state, s.reward) and Wardrobe.shown_title(state) == s.title and rules.toasts.any(func(t: String) -> bool: return t.contains(s.title)), "a finished set brings its reward and title")
+	print("shop: boosts, decorations, loadouts and sets, %d failed" % failures.size())
 	return failures
 
 

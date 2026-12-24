@@ -56,6 +56,23 @@ func paid_share() -> float:
 	return _state.pad_paid.get(current.id, 0.0) / current.cost
 
 
+## The pad on show is out of reach but close: what's paid in plus the player's cash covers at least `fraction` of its
+## cost (a rewarded ad or gems cover the rest).
+func nearly_affordable(fraction: float) -> bool:
+	if current.is_empty():
+		return false
+	var short := owed() - _state.cash
+	return short > 0.0 and short <= current.cost * (1.0 - fraction)
+
+
+## The player's cash goes in, and the pad is built whatever's still short.
+func finish_now() -> void:
+	if current.is_empty():
+		return
+	_state.cash = maxf(0.0, _state.cash - owed())
+	_build()
+
+
 ## Next pad in order that isn't built (or being built) and has a place on this lot.
 func _next_pad() -> Variant:
 	for pad in Data.pads:

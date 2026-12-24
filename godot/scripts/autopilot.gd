@@ -262,7 +262,9 @@ func _tap(dt: float) -> void:
 	if not _rules.on_board:
 		_board_seen = false
 	_tap_in -= dt
-	if _tap_in > 0.0:
+	# (Due within a thousandth of a second is due: whole steps don't add up to exactly 0.1 s, and a tap a step late
+	# often finds the panel closed, the hero gone.)
+	if _tap_in > 0.001:
 		return
 	if _tap_once():
 		_taps += 1

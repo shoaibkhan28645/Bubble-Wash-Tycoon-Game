@@ -42,8 +42,35 @@ func _panels() -> Dictionary:
 		"goals": func() -> void: _hud().goals.open_list(),
 		"calendar": func() -> void: _hud().daily.open_calendar(),
 		"missions": func() -> void: _hud().daily.open_missions(),
+		"shop_today": func() -> void: _open_shop("today"),
+		"shop_outfit": func() -> void: _open_shop("outfit", "tan"),
+		"shop_hat": func() -> void: _open_shop("hat", "wizard"),
+		"shop_trail": func() -> void: _open_shop("trail", "bubbles"),
+		"shop_brand": func() -> void: _open_shop("brand", "gold"),
+		"shop_decor": func() -> void: _open_shop("decor", "tubeman"),
+		"shop_bunting": func() -> void: _open_shop("decor", "bunting"),
+		"shop_elsewhere": func() -> void: _open_shop("decor", "goldjet"),
+		"shop_sets": func() -> void: _open_shop("sets"),
+		"shop_boosts": func() -> void: _open_shop("boosts"),
+		"offer": func() -> void: _hud().shop._offer_boost("speed"),
 		"upgrades": func() -> void: _hud().upgrades.open("bay1", "Wash bay 1", func() -> Array[Dictionary]: return _game.rules.upgrades.rows("bay1"), func() -> float: return 900.0),
 	}
+
+
+## The shop with a few things bought, on one tab, one thing picked.
+func _open_shop(tab: String, item := "") -> void:
+	var state: GameState = _game.state
+	state.gems = 400
+	for id in ["cap", "tan", "blower", "crown"]:
+		if not state.wardrobe.owned.has(id):
+			state.wardrobe.owned.append(id)
+	state.wardrobe.levels = {"cap": 2, "crown": 3}
+	state.wardrobe.equipped = {"outfit": "tan", "hat": "cap"}
+	if state.wardrobe.loadouts.is_empty():
+		Wardrobe.save_loadout(state, 0, "Car wash", "roadside")
+	state.play_seconds = 5000.0
+	Perks.changed()
+	_hud().shop.open(tab, item)
 
 
 func _hud() -> Hud:
@@ -56,13 +83,15 @@ func _process(_delta: float) -> bool:
 		return false
 	# The game stands still: it would close what it hasn't opened itself, and open cards of its own over it.
 	_game.set_process(false)
-	# Three frames each: open it, let it settle, take the picture.
-	match (_frame - WARM) % 4:
+	# A few frames each: open it, let it settle, take the picture.
+	if _hud().shop_open():
+		_game.dresser.update(0.1)
+	match (_frame - WARM) % 6:
 		0:
 			_close_all()
 		1:
 			_panels()[_names[_at]].call()
-		3:
+		5:
 			root.get_texture().get_image().save_png("%s/%s.png" % [_out, _names[_at]])
 			_measure(_names[_at])
 			_at += 1
@@ -74,6 +103,7 @@ func _process(_delta: float) -> bool:
 func _close_all() -> void:
 	_hud().sheets.warm(false)
 	_hud().upgrades.close()
+	_hud().shop.close()
 
 
 func _measure(name: String) -> void:

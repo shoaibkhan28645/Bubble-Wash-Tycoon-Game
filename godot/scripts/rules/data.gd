@@ -17,6 +17,8 @@ static var contracts: Variant = _json("contracts")
 static var daily: Variant = _json("daily")
 static var shop: Variant = _json("shop")
 static var ranks: Variant = _json("ranks")
+## The towns in the order they open: [{"id", "name", ...}].
+static var journey: Variant = _json("journey")
 ## The town being played: its id, its pads (in unlock order), its layout, goals and story.
 static var town_id := "roadside"
 static var pads: Array = _json("towns/roadside/pads")

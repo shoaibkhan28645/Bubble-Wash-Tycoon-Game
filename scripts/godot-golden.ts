@@ -40,6 +40,7 @@ import { smoothRouteMarked } from '../src/systems/vehicles';
 import { guideTarget, helpTarget, type GuideView } from '../src/systems/guide';
 import { newGame } from '../src/core/gameState';
 import { parseSave, serialize } from '../src/core/migrate';
+import { finishGems, halveBuild, secondsLeft, soonestBuild } from '../src/systems/construction';
 import { IncomeTracker, offlineEarnings } from '../src/systems/offline';
 import { backgroundIncome, empireOfflineEarnings } from '../src/core/empire';
 
@@ -366,6 +367,21 @@ for (const start of [4242, 99]) {
     })));
   }
   add('shop_run', [ops, counts], log);
+}
+
+// Construction timers: what's left, the gems to finish, the ad's half (once), and which finishes first.
+for (const seconds of [0, 1, 119.5, 120, 120.01, 700, 7200]) {
+  add('finish_gems', [seconds], finishGems(seconds));
+  for (const now of [0, 500_000]) {
+    const build = { endsAt: now + seconds * 1000, halved: false };
+    const at = now + 250;
+    add('halve_build', [{ ...build }, at], [halveBuild(build, at), { ...build }, secondsLeft(build, at), halveBuild(build, at + 1000), { ...build }]);
+  }
+}
+for (const ends of [[], [5], [9, 3, 7], [4, 4]]) {
+  const g = newGame();
+  ends.forEach((endsAt, i) => (g.building[`pad${i}`] = { endsAt, halved: false }));
+  add('soonest_build', [ends], soonestBuild(g)?.id ?? '');
 }
 
 // Perks: what's worn (levels, sets, decorations up or put away) and the rank reached, every kind's capped total.

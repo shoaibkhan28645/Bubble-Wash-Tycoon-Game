@@ -5,7 +5,9 @@ extends SceneTree
 ## `npm run godot:pads`, plays sixteen and holds their mean to within 10% of the web bot's.
 ##   godot --headless --script res://tests/roadside_run.gd      (MINUTES=60, SEED=7 change the run)
 
-const DT := 1.0 / 30.0
+## The web bot's games ran at this rate (1,207 steps a minute in their logs): how long the hero lingers on a pad, and
+## so what the bot buys there, depends on it. (STEPS=30 tries another.)
+static var DT := 1.0 / (float(OS.get_environment("STEPS")) if OS.get_environment("STEPS") != "" else 20.0)
 
 
 ## Everything earned so far, as the web bot's log allows working out: cash in hand plus all spent on pads and upgrades

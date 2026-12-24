@@ -26,6 +26,10 @@ window/handheld/orientation=6
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
+[gui]
+
+common/default_scroll_deadzone=16
+
 [input_devices]
 
 pointing/emulate_touch_from_mouse=true

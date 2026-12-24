@@ -38,11 +38,15 @@ var goods: GoodsView
 var hoses: HosesView
 var visitors: VisitorsView
 var job_view: JobView
+## What the shop's things look like on the hero, the staff and the lot.
+var dresser: Dresser
 ## Points to the tutorial's next step, or a pad the hero can afford, when it's off screen.
 var goal_arrow := EdgeArrow.new(UiTheme.SUN)
 ## Each helper's drawing, and each car's: Helper -> PersonView; Car -> {"view": CarView, "serial": int}.
 var _helpers := {}
 var _cars := {}
+## The 3D picture over the whole screen (the shop shows it in its window instead).
+var _picture := TextureRect.new()
 ## What's built: pad id -> BuildingView; and the buildings still popping in: [{"node": Node3D, "age": float}].
 var _buildings := {}
 var _growing: Array[Dictionary] = []
@@ -148,6 +152,18 @@ func _ready() -> void:
 	hud.on_claim = func(i: int) -> void: rules.claim_contract(i)
 	hud.upgrades.on_buy = func(key: String) -> void: rules.upgrades.buy(key)
 	hud.add_daily(DailyView.new(rules, rules.today, hud.sheets))
+	dresser = Dresser.new(rules, hero, look, particles, labels)
+	dresser.game_camera = camera
+	add_child(dresser)
+	view3d.add_child(dresser.close_up)
+	var shop := ShopView.new(rules, dresser, hud.sheets)
+	shop.close_up = view3d.get_texture()
+	shop.on_view = _show_shop
+	hud.add_shop(shop)
+	hud.daily.on_shop = func() -> void:
+		joystick.reset()
+		sounds.play("click")
+		hud.shop.open()
 	hud.visible = not (test_run and args.has("--no-hud"))
 	add_child(sounds)
 
@@ -228,7 +244,7 @@ func _back() -> void:
 		get_tree().quit()
 		return
 	_leave_until = now + LEAVE_SECONDS
-	hud.toast("Press back again to leave")
+	hud.toast("Press back again to leave", true)
 
 
 ## Saves now, noting it in the log (with how long it took, and anything that went wrong).
@@ -349,6 +365,7 @@ func _warm_frame() -> void:
 	_note("ready")
 	# The rest of the town's models are read in the background while the first pads are built.
 	BuildingView.read_ahead()
+	dresser.read_ahead()
 	if not _welcome.is_empty() and _welcome.cash > 0.0:
 		hud.welcome_back(_welcome)
 
@@ -409,14 +426,27 @@ func _make_view() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = -1
 	add_child(layer)
-	var picture := TextureRect.new()
-	picture.texture = view3d.get_texture()
-	picture.set_anchors_preset(Control.PRESET_FULL_RECT)
-	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	picture.stretch_mode = TextureRect.STRETCH_SCALE
-	picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(picture)
+	_picture.texture = view3d.get_texture()
+	_picture.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_picture.stretch_mode = TextureRect.STRETCH_SCALE
+	_picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_picture)
+
+
+## The shop opened, closed or turned to something else: the 3D picture is drawn for its window (`part` screen units;
+## zero: nothing's shown in it, so nothing's drawn), by its close-up camera, or for the whole screen again.
+func _show_shop(open: bool, part: Vector2) -> void:
+	_picture.visible = not open
+	labels.visible = not open
+	goal_arrow.visible = not open
+	var to_pixels := Vector2(DisplayServer.window_get_size()) / get_viewport().get_visible_rect().size
+	look.window = Vector2i((part * to_pixels).round()) if open and part != Vector2.ZERO else Vector2i.ZERO
+	view3d.render_target_update_mode = SubViewport.UPDATE_DISABLED if open and part == Vector2.ZERO else SubViewport.UPDATE_ALWAYS
+	if part != Vector2.ZERO or not open:
+		look.apply("resolution")
+	(dresser.close_up if open else camera).make_current()
 
 
 ## Screen units per pixel of the 3D picture.
@@ -473,7 +503,8 @@ func _process(delta: float) -> void:
 	_lap("fx")
 	_run_phone_test(delta)
 	var h := rules.hero
-	hero.show_at(h.position, h.heading, h.ground_speed, h.scrubbing, Vector2(h.lean_forward, h.lean_side))
+	hero.show_at(h.position, dresser.facing if dresser.posing else h.heading, h.ground_speed, h.scrubbing, Vector2(h.lean_forward, h.lean_side))
+	dresser.update(dt)
 	_show_helpers()
 	visitors.update(dt)
 	_show_goods(dt)
@@ -724,6 +755,7 @@ func _show_helpers() -> void:
 		if view == null:
 			view = PersonView.staff(helper.role, look)
 			add_child(view)
+			dresser.add_staff(view)
 			view.hold(_off("people"))
 			view.visible = not _off("people")
 			_helpers[helper] = view

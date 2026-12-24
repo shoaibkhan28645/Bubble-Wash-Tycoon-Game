@@ -57,6 +57,12 @@ static func label(text: String, size: float, colour: Color, display_font := true
 	return l
 
 
+## How wide words come out on one line (CSS px), whether or not they're on screen yet (a control doesn't know its font
+## until it is).
+static func width(text: String, size: float, display_font := true) -> float:
+	return (display if display_font else body).get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(size * PX)).x / PX
+
+
 ## The part of a `view` (screen units) clear of the screen's cut-outs: the camera hole, the status bar, round corners.
 static func clear_area(view: Vector2) -> Rect2:
 	var edges := pretend_edges

@@ -1,11 +1,13 @@
 class_name DailyView
 extends Control
 ## The daily rewards on screen (the web game's src/ui/sideBar.ts and src/ui/dailyPanels.ts): round buttons down the
-## right edge for the daily gift calendar and today's missions, each with a badge when something's waiting, and the
+## right edge for the daily gift calendar, the shop and today's missions, each with a badge when something's waiting, and the
 ## two pop-ups they open: seven day tiles (today's to claim, day 7 a chest), and the three missions with their progress.
 
 ## Rules for the buttons and claiming: an object with `state`, `claim_calendar()`, `claim_mission(i)`, `calendar_offer`.
 var _rules: RoadsideRules
+## The shop's button was tapped.
+var on_shop: Callable = func() -> void: pass
 var _today: Callable
 var _column: VBoxContainer
 ## action -> {"button": Button, "badge": PanelContainer, "badge_text": Label}
@@ -32,6 +34,7 @@ func _init(rules: RoadsideRules, today: Callable, sheets: Sheet.Layer) -> void:
 	_column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_column)
 	_add_button("calendar", "gift", open_calendar)
+	_add_button("shop", "bag", func() -> void: on_shop.call())
 	_add_button("missions", "clipboard", open_missions)
 	_calendar = Sheet.new("🎁 Daily gifts", "Pop in every day for gems! Day 7 brings a free gift from the shop. Miss a day? No worries, you keep your spot.")
 	_calendar_grid = GridContainer.new()
@@ -73,18 +76,19 @@ func blocks(at: Vector2) -> bool:
 	return false
 
 
-
-
 func update(dt: float) -> void:
 	var state := _rules.state
 	var today: String = _today.call()
 	var waiting := Daily.claimable(state, today) if today != "" else {"calendar": false, "missions": 0}
 	var calendar_out := Guide.side_button_open(state, "calendar")
 	var missions_out: bool = Guide.side_button_open(state, "missions") and not state.daily.missions.is_empty()
-	var key := "%s|%s|%s|%d" % [calendar_out, missions_out, waiting.calendar, waiting.missions]
+	var shop_out := _rules.shop_open()
+	var shop_new := _rules.shop_dot()
+	var key := "%s|%s|%s|%d|%s|%s" % [calendar_out, missions_out, waiting.calendar, waiting.missions, shop_out, shop_new]
 	if key != _shown:
 		_shown = key
 		_show_button("calendar", calendar_out, "!" if waiting.calendar else "")
+		_show_button("shop", shop_out, "!" if shop_new else "")
 		_show_button("missions", missions_out, str(waiting.missions) if waiting.missions > 0 else "")
 		_place()
 	# Something waiting pulses (1.1 s).

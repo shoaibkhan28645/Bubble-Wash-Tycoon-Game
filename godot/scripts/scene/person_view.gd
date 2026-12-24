@@ -57,11 +57,17 @@ var _pose := ""
 var _lean := Vector2.ZERO
 var _held := false
 var _tool: MeshInstance3D
+## The model they're drawn with (a key of characters.json), the hat on their head, and the glowing shape that shows
+## them through what's in front (the hero's only).
+var character: String
+var _hat: MeshInstance3D
+var _shape: ShaderMaterial
 
 
-## `character`: a key of characters.json ("tycoon", "male-f-staff"...): models/people/character-<key>.glb. `tool`: what
+## `who`: a key of characters.json ("tycoon", "male-f-staff"...): models/people/character-<key>.glb. `tool`: what
 ## they hold (TOOLS), or "".
-func _init(character: String, look: Look, tool := "") -> void:
+func _init(who: String, look: Look, tool := "") -> void:
+	character = who
 	var path := "res://models/people/character-%s.glb" % character
 	if not _scenes.has(path):
 		_scenes[path] = load(path)
@@ -108,14 +114,44 @@ func hold_tool(tool: String) -> void:
 
 ## Makes this the hero: where something stands in front of them, a glowing shape shows through it.
 func see_through() -> void:
-	var shape := ShaderMaterial.new()
-	shape.shader = load("res://shaders/see_through.gdshader")
-	shape.render_priority = 110
+	_shape = ShaderMaterial.new()
+	_shape.shader = load("res://shaders/see_through.gdshader")
+	_shape.render_priority = 110
 	for m: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
 		for surface in m.mesh.get_surface_count():
 			# (Changed in place: nobody else wears the hero's model.)
 			Kit.in_front(m.mesh.surface_get_material(surface) as BaseMaterial3D)
-		m.material_overlay = shape
+		m.material_overlay = _shape
+
+
+## Whether they show through what's in front of them (not in the shop's close-up).
+func glow(on: bool) -> void:
+	for m: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
+		if m.material_overlay != null or on:
+			m.material_overlay = _shape if on else null
+
+
+## Their clothes: the model's painted body.
+func body() -> MeshInstance3D:
+	return _model.find_child("body-mesh", true, false) as MeshInstance3D
+
+
+## Wears a hat (its model, in the head bone's own space), or takes it off (null).
+func wear(hat: Mesh) -> void:
+	if _hat == null:
+		var skeleton := _model.find_child("Skeleton3D", true, false) as Skeleton3D
+		if hat == null or skeleton == null or skeleton.find_bone("head") < 0:
+			return
+		var head := BoneAttachment3D.new()
+		skeleton.add_child(head)
+		head.bone_name = "head"
+		_hat = MeshInstance3D.new()
+		_hat.material_override = Kit.toy_in_front if _shape != null else Kit.toy
+		_hat.material_overlay = _shape
+		_hat.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		head.add_child(_hat)
+	_hat.mesh = hat
+	_hat.visible = hat != null
 
 
 ## A big happy nod (someone helped); walking cancels it.

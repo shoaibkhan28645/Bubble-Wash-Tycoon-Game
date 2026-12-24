@@ -21,6 +21,23 @@ static func inside(p: Vector2, r: Rect2) -> bool:
 	return p.x >= r.position.x and p.x <= r.end.x and p.y >= r.position.y and p.y <= r.end.y
 
 
+## Whether the straight line from `a` to `b` touches a rectangle.
+static func crosses(a: Vector2, b: Vector2, r: Rect2) -> bool:
+	var from := 0.0
+	var to := 1.0
+	for axis in 2:
+		var d := b[axis] - a[axis]
+		var low := r.position[axis] - a[axis]
+		var high := r.end[axis] - a[axis]
+		if absf(d) < 1e-9:
+			if low > 0.0 or high < 0.0:
+				return false
+			continue
+		from = maxf(from, minf(low / d, high / d))
+		to = minf(to, maxf(low / d, high / d))
+	return from <= to
+
+
 ## Rounds as JavaScript's Math.round does (halves up, also below zero), so amounts match the web game's.
 static func js_round(x: float) -> float:
 	return floorf(x + 0.5)
