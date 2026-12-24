@@ -32,9 +32,10 @@ class FakeConsent:
 	signal on_consent_info_updated_failure(error: Dictionary)
 	var status := 0
 	var form := false
+	var checks := 0
 
 	func update(_parameters: Dictionary) -> void:
-		pass
+		checks += 1
 
 	func get_consent_status() -> int:
 		return status
@@ -123,17 +124,23 @@ func _run() -> void:
 	var got := []
 	var done := func(ok: bool) -> void: got.append(ok)
 
-	# Offline at the first start: consent isn't known, so nothing's asked for.
+	# Offline at the first start: consent isn't known, so nothing's asked for, and it's checked again after a while.
+	ads._consent_wait = 0.2
 	_consent.on_consent_info_updated_failure.emit({"message": "offline"})
 	await _settle()
 	_expect(_main.started == 0 and not ads.has_rewarded() and _rewarded.made == 0, "no ads while consent isn't known")
+	_expect(_consent.checks == 1, "consent isn't checked again at once")
+	await create_timer(0.4).timeout
+	_expect(_consent.checks == 2 and ads._consent_wait > 0.3, "it's checked again after a while, then later still (%d)" % _consent.checks)
 
 	# A European player: the form first, ads only once it's answered.
 	_consent.status = AdMob.Consent.REQUIRED
 	_consent.form = true
 	_consent.on_consent_info_updated_success.emit()
 	await _settle()
-	_expect(_forms.shown == 1 and _main.started == 0, "the form shows before any ad")
+	_consent.on_consent_info_updated_success.emit()
+	await _settle()
+	_expect(_forms.shown == 1 and _main.started == 0, "the form shows before any ad, once (%d)" % _forms.shown)
 	_forms.on_consent_form_dismissed.emit(0, {})
 	await _settle()
 	_expect(_main.started == 0, "closed without an answer: still no ads")

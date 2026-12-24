@@ -29,6 +29,10 @@ var _started := false
 var _ads := {}
 ## Asked for by the settings' button: the form opens even if it was answered before.
 var _form_wanted := false
+## The form is loading or on the screen.
+var _form_open := false
+## Until consent is checked again, if it couldn't be (no internet, say).
+var _consent_wait := RETRY_SECONDS
 
 
 ## One kind of ad: the one that's loaded or loading, and the one showing.
@@ -66,15 +70,28 @@ func _begin(tree: SceneTree, units: Dictionary, note: Callable) -> void:
 	_consent.connect("on_consent_info_updated_success", func() -> void: _consent_known.call_deferred())
 	_consent.connect("on_consent_info_updated_failure", func(error: Dictionary) -> void:
 		_note.call("ads: consent not checked: %s" % error.get("message", "?"))
-		_consent_known.call_deferred())
+		_consent_not_known.call_deferred())
 	_forms.connect("on_consent_form_load_success_listener", func(uid: int) -> void: _forms.call("show", uid))
 	_forms.connect("on_consent_form_load_failure_listener", func(error: Dictionary) -> void:
 		_note.call("ads: no consent form: %s" % error.get("message", "?"))
-		_go.call_deferred())
-	_forms.connect("on_consent_form_dismissed", func(_uid: int, _error: Dictionary) -> void: _go.call_deferred())
+		_form_over.call_deferred())
+	_forms.connect("on_consent_form_dismissed", func(_uid: int, _error: Dictionary) -> void: _form_over.call_deferred())
 	for kind: String in ["rewarded", "interstitial"]:
 		_ads[kind] = _listen(kind, Engine.get_singleton(PREFIX + ("RewardedAd" if kind == "rewarded" else "InterstitialAd")))
-	_consent.call("update", {"tag_for_under_age_of_consent": false})
+	_check_consent()
+
+
+func _check_consent() -> void:
+	if not _started and not _form_open:
+		_consent.call("update", {"tag_for_under_age_of_consent": false})
+
+
+## Couldn't be checked: an answer from an earlier session still counts; without one, it's checked again after a while.
+func _consent_not_known() -> void:
+	_consent_known()
+	if not _started:
+		_tree.create_timer(_consent_wait).timeout.connect(_check_consent)
+		_consent_wait = minf(_consent_wait * 2.0, RETRY_MOST)
 
 
 ## The settings show a button to change the answer, wherever Google has a form for the player.
@@ -88,12 +105,20 @@ func change_consent() -> void:
 
 
 func _consent_known() -> void:
+	if _form_open:
+		return
 	var status: int = _consent.call("get_consent_status")
 	if (status == Consent.REQUIRED or _form_wanted) and _consent.call("get_is_consent_form_available"):
 		_form_wanted = false
+		_form_open = true
 		_forms.call("load_consent_form")
 		return
 	_form_wanted = false
+	_go()
+
+
+func _form_over() -> void:
+	_form_open = false
 	_go()
 
 
