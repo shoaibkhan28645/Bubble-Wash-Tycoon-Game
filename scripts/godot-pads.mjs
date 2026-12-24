@@ -1,13 +1,13 @@
-// The Android version's Roadside exit test: the autopilot plays eight new games (tests/roadside_run.gd, a seed each, on
+// The Android version's Roadside exit test: the autopilot plays sixteen new games (tests/roadside_run.gd, a seed each, on
 // a fake clock), and buys each pad, on average, within 10% of when the web game's bot does (tests/web_bot_times.json).
 // The same seeds always play the same games, so it only changes when the game does.
-// npm run godot:pads [-- <outDir>]     needs `godot` on the path (or GODOT=<path>); about 10 minutes on four cores.
+// npm run godot:pads [-- <outDir>]     needs `godot` on the path (or GODOT=<path>); about 12 minutes on four cores.
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { join } from 'node:path';
 
-const SEEDS = 8;
+const SEEDS = 16;
 const MINUTES = 36;
 /** How far off a pad's mean may be; and in minutes, for the first pads (the web bot's log is to a tenth of a minute). */
 const NEAR = 0.1;

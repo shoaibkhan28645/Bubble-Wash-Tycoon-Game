@@ -2,7 +2,7 @@ extends SceneTree
 ## Plays the whole of Roadside with the autopilot (every pad on offer, not just the trial's), on a fake clock, and
 ## prints when each pad was bought next to when the web game's bot bought it (tests/web_bot_times.json), with a line
 ## a minute on how it's going. One game says little (the web bot's own games differ by up to ten minutes): the exit test,
-## `npm run godot:pads`, plays eight and holds their mean to within 10% of the web bot's.
+## `npm run godot:pads`, plays sixteen and holds their mean to within 10% of the web bot's.
 ##   godot --headless --script res://tests/roadside_run.gd      (MINUTES=60, SEED=7 change the run)
 
 const DT := 1.0 / 30.0

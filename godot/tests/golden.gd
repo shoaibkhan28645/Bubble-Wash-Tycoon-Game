@@ -276,6 +276,59 @@ func _next_gift(_a: Array) -> Variant:
 	return out
 
 
+func _shop_run(a: Array) -> Variant:
+	var g := GameState.new()
+	var log: Array = []
+	for op: Array in a[0]:
+		var text := str(op[1])
+		var result: Variant = null
+		match op[0]:
+			"buy":
+				result = [Wardrobe.price_of(g, text, op[2]), Wardrobe.buy(g, text, op[2])]
+			"level":
+				result = [Wardrobe.level_up_cost(g, text), Wardrobe.level_up(g, text)]
+			"equip":
+				result = Wardrobe.equip(g, text)
+			"unequip":
+				Wardrobe.unequip(g, text)
+			"toggle":
+				result = Wardrobe.toggle_decor(g, text)
+			"save":
+				Wardrobe.save_loadout(g, int(op[1]), op[2], op[3])
+			"wear":
+				result = [Wardrobe.wear_loadout(g, int(op[1])), range(4).map(func(i: int) -> bool: return Wardrobe.loadout_worn(g, i))]
+			"roll":
+				Wardrobe.roll_featured(g, text)
+				result = [Wardrobe.featured_today(g, text).map(func(i: Dictionary) -> String: return i.id), Wardrobe.featured_affordable(g, text)]
+			"gems":
+				g.gems += op[1]
+			"earn":
+				if text != "":
+					g.flags.append(text)
+				for n: String in a[1]:
+					g.counts[n] = g.counts.get(n, 0.0) + op[2]
+				g.counts["bestNetWorth"] = maxf(g.counts.get("bestNetWorth", 0.0), op[3])
+				var got := Wardrobe.collect_earned(g)
+				result = [got.items.map(func(i: Dictionary) -> String: return i.id), got.sets.map(func(s: Dictionary) -> String: return s.id)]
+			"title":
+				result = [Wardrobe.choose_title(g, text), Wardrobe.shown_title(g)]
+			_:
+				result = [Wardrobe.claim_ad_gems(g, text), Wardrobe.ad_gems_left(g, text)]
+		var look := Wardrobe.hero_look(g)
+		log.append({
+			"result": result,
+			"gems": g.gems,
+			"wardrobe": g.wardrobe.duplicate(true),
+			"look": [look.outfit.id, look.hat.get("id", ""), look.trail.get("id", "")],
+			"brand": Wardrobe.brand_colours(g),
+			"decor": Wardrobe.town_decor(g, "roadside", text).map(func(d: Dictionary) -> String: return d.id),
+			"collection": Wardrobe.collection(g),
+			"sets": Data.shop.sets.map(func(s: Dictionary) -> Dictionary: return Wardrobe.set_progress(g, s)),
+			"auto": Wardrobe.auto_loadout(g, "roadside"),
+		})
+	return log
+
+
 func _car_of_day(a: Array) -> Variant:
 	return Daily.car_of_day(a[0]).id
 

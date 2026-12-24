@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { CARS, JOBS, STAGES, TUNING, UPGRADES, type Point } from '../src/core/config';
 import { readFileSync } from 'node:fs';
 import { addProgress, carOfDay, claimable, claimCalendar, claimMission, daysToGift, pickMissions, rollDay, type MissionKind, type MissionTown } from '../src/systems/daily';
+import * as wardrobe from '../src/systems/wardrobe';
 import { nextGift } from '../src/systems/wardrobe';
 import { perkValue } from '../src/systems/perks';
 import { rankFor, perk as rankPerk, townValue } from '../src/systems/career';
@@ -294,6 +295,77 @@ for (let day = 0; day < 40; day++) {
     if (gift) g.wardrobe.owned.push(gift.id);
   }
   add('next_gift', [], out);
+}
+
+// The shop: hundreds of things tried at random (bought, raised, worn, put away, kept as loadouts, earned), and what's
+// saved after each.
+for (const start of [4242, 99]) {
+  let seed = start;
+  const rand = (n: number): number => Math.floor(((seed = (seed * 48271) % 2147483647) / 2147483647) * n);
+  const ids = [...[...SHOP.outfits, ...SHOP.hats, ...SHOP.trails, ...SHOP.brands, ...SHOP.decor].map((i) => i.id), 'nothing'];
+  const id = (): string => ids[rand(ids.length)]!;
+  const days = ['2026-12-09', '2026-12-10', '2027-01-01', '2028-02-29'];
+  const towns = ['roadside', 'willowbrook'];
+  const flags = [...new Set([...SHOP.outfits, ...SHOP.hats, ...SHOP.trails, ...SHOP.brands, ...SHOP.decor].flatMap((i) => (i.earn?.flag ? [i.earn.flag] : [])))];
+  const ops: [string, ...(string | number)[]][] = [];
+  for (let i = 0; i < 400; i++) {
+    const day = days[Math.floor(i / 100)]!;
+    const what = rand(17);
+    if (what < 5) ops.push(['buy', id(), day]);
+    else if (what < 7) ops.push(['level', id()]);
+    else if (what === 7) ops.push(['equip', id()]);
+    else if (what === 8) ops.push(['unequip', ['hat', 'trail', 'brand'][rand(3)]!]);
+    else if (what === 9) ops.push(['toggle', id()]);
+    else if (what === 10) ops.push(['save', rand(4), ['Main Street', 'Farm'][rand(2)]!, towns[rand(2)]!]);
+    else if (what === 11) ops.push(['wear', rand(4)]);
+    else if (what === 12) ops.push(['roll', day]);
+    else if (what === 13) ops.push(['gems', rand(400)]);
+    else if (what === 14) ops.push(['earn', flags[rand(flags.length)] ?? '', rand(3), [0, 10000, 250000, 5e7][rand(4)]!]);
+    else if (what === 15) ops.push(['title', ['', ...SHOP.sets.map((s) => s.id)][rand(SHOP.sets.length + 1)]!]);
+    else ops.push(['ad', day]);
+  }
+  // (Everything owned at the end, so the sets are finished.)
+  for (const i of ids) ops.push(['gems', 2000], ['buy', i, '']);
+  ops.push(['earn', '', 0, 0]);
+  const g = newGame();
+  const counts = [...new Set([...SHOP.outfits, ...SHOP.hats, ...SHOP.trails, ...SHOP.brands, ...SHOP.decor].flatMap((i) => (i.earn?.count ? [i.earn.count] : [])))];
+  const log: unknown[] = [];
+  for (const [op, a, b, c] of ops) {
+    let result: unknown = null;
+    const [text, day] = [String(a), String(b)];
+    if (op === 'buy') result = [wardrobe.priceOf(g, text, day), wardrobe.buy(g, text, day)];
+    else if (op === 'level') result = [wardrobe.levelUpCost(g, text) ?? -1, wardrobe.levelUp(g, text)];
+    else if (op === 'equip') result = wardrobe.equip(g, text);
+    else if (op === 'unequip') wardrobe.unequip(g, text as 'hat');
+    else if (op === 'toggle') result = wardrobe.toggleDecor(g, text);
+    else if (op === 'save') wardrobe.saveLoadout(g, Number(a), String(b), String(c));
+    else if (op === 'wear') result = [wardrobe.wearLoadout(g, Number(a)), [0, 1, 2, 3].map((i) => wardrobe.loadoutWorn(g, i))];
+    else if (op === 'roll') {
+      wardrobe.rollFeatured(g, text);
+      result = [wardrobe.featuredToday(g, text).map((i) => i.id), wardrobe.featuredAffordable(g, text)];
+    } else if (op === 'gems') g.gems += Number(a);
+    else if (op === 'earn') {
+      if (text) g.flags.push(text);
+      for (const n of counts) g.counts[n] = (g.counts[n] ?? 0) + Number(b);
+      g.counts.bestNetWorth = Math.max(g.counts.bestNetWorth ?? 0, Number(c));
+      const got = wardrobe.collectEarned(g);
+      result = [got.items.map((i) => i.id), got.sets.map((s) => s.id)];
+    } else if (op === 'title') result = [wardrobe.chooseTitle(g, text), wardrobe.shownTitle(g) ?? ''];
+    else result = [wardrobe.claimAdGems(g, text), wardrobe.adGemsLeft(g, text)];
+    const look = wardrobe.heroLook(g);
+    log.push(JSON.parse(JSON.stringify({
+      result,
+      gems: g.gems,
+      wardrobe: g.wardrobe,
+      look: [look.outfit.id, look.hat?.id ?? '', look.trail?.id ?? ''],
+      brand: wardrobe.brandColours(g) ?? {},
+      decor: wardrobe.townDecor(g, 'roadside', text).map((d) => d.id),
+      collection: wardrobe.collection(g),
+      sets: SHOP.sets.map((s) => wardrobe.setProgress(g, s)),
+      auto: wardrobe.autoLoadout(g, 'roadside'),
+    })));
+  }
+  add('shop_run', [ops, counts], log);
 }
 
 // Perks: what's worn (levels, sets, decorations up or put away) and the rank reached, every kind's capped total.
