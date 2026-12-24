@@ -11,12 +11,10 @@ Needs Godot 4.7.2 with its export templates, the Android SDK (platform 36, build
 npm run dev                  # the web game, for the next step (in another terminal)
 npm run godot:scene          # exports the Roadside lot (code-built scenery) to godot/exported/
 npm run godot:sync           # copies data, models, sounds and fonts into godot/, ready for Godot
-cd godot
-godot --headless --import
-godot --headless --export-release "Android" build/main-street-tycoon.apk
+npm run godot:apk            # exports godot/build/main-street-tycoon.apk, then plays what was packed to check nothing's missing
 ```
 
-Signing keys are never committed: export with `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`, `_USER` and `_PASSWORD` set.
+Set `GODOT` to Godot's program if it isn't on the path. Signing keys are never committed: export with `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`, `_USER` and `_PASSWORD` set.
 
 ## What the sync step fixes for Godot
 

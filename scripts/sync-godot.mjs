@@ -23,11 +23,12 @@ function count(dir) {
 
 for (const { from, to, keep } of SHARED) {
   const target = join(GODOT, to);
-  // Godot keeps an .import file beside each asset: those are kept, so a re-sync doesn't re-import what's unchanged.
+  // Only what the web game no longer has is removed. Godot's own files beside them stay: an .import for each asset, and
+  // the pictures it takes out of the models (without them an exported game can't load those models).
   if (existsSync(target)) {
     for (const name of readdirSync(target, { recursive: true })) {
       const path = join(target, String(name));
-      if (statSync(path).isFile() && !path.endsWith('.import') && !existsSync(join(from, String(name)))) rmSync(path);
+      if (statSync(path).isFile() && keep(path) && !existsSync(join(from, String(name)))) rmSync(path);
     }
   }
   mkdirSync(target, { recursive: true });
