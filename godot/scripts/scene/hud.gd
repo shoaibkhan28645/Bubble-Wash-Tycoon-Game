@@ -77,6 +77,8 @@ var on_double: Callable = func(_cash: float) -> void: pass
 var on_paused: Callable = func() -> void: pass
 ## Whether ads for rewards can be offered.
 var ads_out: Callable = func() -> bool: return false
+## The words of a button that pays with an ad (Ads.label).
+var ad_label: Callable = func(words: String) -> String: return "📺 " + words
 ## The settings' "Ad privacy choices": whether it shows, and what it does.
 var privacy_out: Callable = func() -> bool: return false
 var on_privacy: Callable = func() -> void: pass
@@ -395,6 +397,7 @@ func _build_end() -> void:
 func welcome_back(earned: Dictionary) -> void:
 	_welcome_made = earned.cash
 	_welcome_twice.visible = ads_out.call()
+	_welcome_twice.text = ad_label.call(Words.t("collectDouble"))
 	_welcome_cash.text = Economy.format_cash(earned.cash)
 	_welcome_away.text = "Your crew made this while you were out · %s" % Offline.format_away(earned.seconds)
 	_welcome.open()
@@ -410,7 +413,7 @@ func _build_welcome() -> void:
 	_welcome_away = Sheet.text("", 14, UiTheme.SOFT, 260)
 	_welcome.body.add_child(_welcome_away)
 	_welcome.body.add_child(Sheet.text("Your crew saves up to 20 minutes of earnings while you’re away. The manager’s Offline time upgrade stretches that!", 12, UiTheme.SOFT, 260))
-	_welcome_twice = Sheet.button("📺 " + Words.t("collectDouble"), UiTheme.SUN)
+	_welcome_twice = Sheet.button("", UiTheme.SUN)
 	_welcome_twice.pressed.connect(func() -> void:
 		_welcome.close()
 		on_double.call(_welcome_made))
@@ -598,7 +601,7 @@ func _fill_board() -> void:
 		# Once a day an ad doubles one.
 		if done and view.get("can_double", false):
 			claim.custom_minimum_size.x = 84 * px
-			var twice := Sheet.button("📺 " + ("💎 %d" % (c.gems * 2) if c.gems > 0 else Economy.format_cash(c.cash * 2)), UiTheme.SUN)
+			var twice := Sheet.button(ad_label.call("💎 %d" % (c.gems * 2) if c.gems > 0 else Economy.format_cash(c.cash * 2)), UiTheme.SUN)
 			twice.pressed.connect(func() -> void:
 				on_claim.call(i, true)
 				_fill_board())

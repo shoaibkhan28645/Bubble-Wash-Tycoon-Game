@@ -5,13 +5,34 @@ class_name Words
 ## Every string by its key: the web game's English table (scripts/sync-godot.mjs copies it).
 static var TEXT: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/strings.json"))
 
+## What only the Android version says: its purchases, and what the "no ads" pack changes.
+const OWN := {
+	"storeTitle": "💎 Get more gems",
+	"storeGems": "{gems} gems",
+	"storeSmall": "A pouch for your next find",
+	"storeMedium": "A jar for a whole new look",
+	"storeLarge": "A chest for the big spender",
+	"storeNoAds": "No more ads",
+	"storeNoAdsWords": "Every ad reward comes free!",
+	"storeNoAdsOwned": "It's yours: every ad reward comes free.",
+	"storeThanks": "💎 +{gems} gems. Thank you!",
+	"storeNoAdsThanks": "No more ads. Thank you!",
+	"storeWaiting": "Waiting for your payment. It arrives as soon as it goes through!",
+	"storeFailed": "The purchase didn't go through.",
+	"free": "Free",
+	"freeGemsTitle": "{gems} free gems",
+	"freeBoosts": "Boosts are free with No more ads.",
+	"freeBuildBody": "{time} to go. Halve the wait for free, or finish it now with gems.",
+	"freeDoubleBody": "Get another {cash}, free with No more ads.",
+}
+
 ## Perks shown as they are (a count or a distance), not as a percentage.
 const PLAIN_PERKS := ["carry", "staffCarry", "reach", "magnet", "litter"]
 
 
 ## A string with its {placeholders} filled in: Words.t("shopNeed", {"gems": 12}). A key with no words shows as itself.
 static func t(key: String, values := {}) -> String:
-	var text: String = TEXT.get(key, key)
+	var text: String = TEXT.get(key, OWN.get(key, key))
 	for name: String in values:
 		var value: Variant = values[name]
 		text = text.replace("{%s}" % name, str(int(value)) if value is float and value == floorf(value) else str(value))

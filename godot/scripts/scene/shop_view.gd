@@ -55,6 +55,9 @@ var _head := HBoxContainer.new()
 var _title: Label
 var _close: Button
 var _gems: Label
+## The gem counter's "+", and the gem packs' heading it leads to (on Today).
+var _more: Label
+var _store_at: Control
 var _window := Control.new()
 var _rim_box: StyleBoxFlat
 var _back := Panel.new()
@@ -104,6 +107,9 @@ func _init(rules: RoadsideRules, dresser: Dresser, sheets: Sheet.Layer) -> void:
 	resized.connect(_place_soon)
 	_foot.minimum_size_changed.connect(_place_soon)
 	_body.minimum_size_changed.connect(_place_soon)
+	_rules.purchases.changed.connect(func() -> void:
+		if visible:
+			_fill.call_deferred())
 	set_process(false)
 
 
@@ -225,7 +231,14 @@ func _build() -> void:
 	row.add_child(Icons.rect("gem", 24))
 	_gems = UiTheme.label("0", 19, UiTheme.NAVY)
 	row.add_child(_gems)
+	_more = UiTheme.label("+", 21, UiTheme.NOTE_DARK)
+	row.add_child(_more)
 	pill.add_child(row)
+	var tap := Button.new()
+	tap.flat = true
+	tap.focus_mode = Control.FOCUS_NONE
+	tap.pressed.connect(_to_store)
+	pill.add_child(tap)
 	_head.add_child(pill)
 	add_child(_head)
 
@@ -517,6 +530,7 @@ func _changed() -> void:
 
 func _fill() -> void:
 	_gems.text = str(int(_state.gems))
+	_more.visible = not _rules.purchases.on_sale().is_empty()
 	for part: Control in [_body, _foot]:
 		for old in part.get_children():
 			part.remove_child(old)
@@ -998,16 +1012,51 @@ func _fill_today() -> void:
 	if _rules.ads.has_rewarded():
 		var left := Wardrobe.ad_gems_left(_state, _rules.today())
 		var gems := int(Data.ads.gemAd.gems)
-		var b := _use_button("📺 +%d 💎" % gems, func() -> void: watch("gems", func() -> void:
+		var b := _use_button(_rules.ads.label("+%d 💎" % gems), func() -> void: watch("gems", func() -> void:
 			_rules.claim_ad_gems()
 			_changed()), left <= 0)
-		_add_card(_disc("gem"), Words.t("shopAdTitle", {"gems": gems}), Words.t("shopAdLeft", {"n": left}) if left > 0 else Words.t("shopAdDone"), b)
+		_add_card(_disc("gem"), Words.t("freeGemsTitle" if _rules.purchases.no_ads() else "shopAdTitle", {"gems": gems}), Words.t("shopAdLeft", {"n": left}) if left > 0 else Words.t("shopAdDone"), b)
+	_fill_store()
 	var gift := Wardrobe.next_gift(_state)
 	if not gift.is_empty():
 		var days := Daily.days_to_gift(_state, _rules.today())
 		var key := "shopGiftToday" if days <= 0 else "shopGiftTomorrow" if days == 1 else "shopGiftDays"
 		_add_card(_disc("gift"), Words.t("shopGiftTitle"), Words.t(key, {"name": gift.name, "n": days}))
 	_add_hint(Words.t("shopEarn"))
+
+
+## The gem counter tapped: to the gem packs, if there are any.
+func _to_store() -> void:
+	if not _more.visible:
+		return
+	_click()
+	if _tab != "today":
+		_show_tab("today")
+	# (Once the page has its shape.)
+	for i in 3:
+		await get_tree().process_frame
+	if is_instance_valid(_store_at) and _store_at.is_inside_tree():
+		_scroll.scroll_vertical = int(_store_at.position.y)
+
+
+## What's sold for money: the "no ads" pack and the gem packs, at the store's own prices (nothing while it has none).
+func _fill_store() -> void:
+	var store := _rules.purchases
+	var sold := store.on_sale()
+	if store.no_ads():
+		_add_card(_disc("crown"), Words.t("storeNoAds"), Words.t("storeNoAdsOwned"))
+	if sold.is_empty():
+		return
+	_add_heading(Words.t("storeTitle"))
+	_store_at = _body.get_child(-1)
+	for p in sold:
+		var b := _use_button(p.price, func() -> void: store.buy(p.id), store.buying != "")
+		if store.buying == "":
+			_style(b, UiTheme.NOTE_DARK, 18, 3, 4)
+		if p.id == Purchases.NO_ADS:
+			_add_card(_disc("crown"), Words.t("storeNoAds"), Words.t("storeNoAdsWords"), b)
+		else:
+			_add_card(_disc("gem"), Words.t("storeGems", {"gems": p.gems}), Words.t(p.words), b)
 
 
 ## Hours and minutes until midnight (when the picks change).
@@ -1180,7 +1229,7 @@ func _fill_boosts() -> void:
 		var gems := _rules.boosts.gems(kind)
 		var words := _boost_words(kind)
 		var ad := _boost_by_ad(kind)
-		var use := _use_button(("📺 / 💎 %d" % gems if ad else "💎 %d" % gems) if gems > 0 else "📺" if ad else "💎", func() -> void: offer_boost(kind), not _rules.boosts.ready(kind))
+		var use := _use_button(Words.t("free") if ad and _rules.purchases.no_ads() else ("📺 / 💎 %d" % gems if ad else "💎 %d" % gems) if gems > 0 else "📺" if ad else "💎", func() -> void: offer_boost(kind), not _rules.boosts.ready(kind))
 		var what := _add_card(_disc(BOOST_ICONS[kind]), words[0], words[2] if words[2] != "" else words[1], use)
 		if words[2] != "":
 			what.add_theme_color_override("font_color", Color("#12858b"))
@@ -1192,7 +1241,7 @@ func _fill_boosts() -> void:
 				return
 			var now := _boost_words(kind)
 			what.text = now[2] if now[2] != "" else now[1])
-	_add_hint((Words.t("boostsNote") + " " if _rules.ads.has_rewarded() else "") + Words.t("shopEarn"))
+	_add_hint((Words.t("freeBoosts" if _rules.purchases.no_ads() else "boostsNote") + " " if _rules.ads.has_rewarded() else "") + Words.t("shopEarn"))
 	set_process(true)
 
 
@@ -1209,7 +1258,7 @@ func _boost_words(kind: String) -> Array:
 		"build":
 			if b.building() == "":
 				return [Words.t("boostBuild"), Words.t("boostBuildBody"), Words.t("boostNoBuild")]
-			return [Words.t("buildTitle", {"name": _pad_name(b.building())}), Words.t("buildBody" if _boost_by_ad(kind) else "buildBodyHalved", {"time": Words.clock(b.left(kind))}), ""]
+			return [Words.t("buildTitle", {"name": _pad_name(b.building())}), Words.t("buildBodyHalved" if not _boost_by_ad(kind) else "freeBuildBody" if _rules.purchases.no_ads() else "buildBody", {"time": Words.clock(b.left(kind))}), ""]
 	return [Words.t("finishTitle"), Words.t("finishBody", {"pad": _rules.pads.current.get("name", "")}), "" if b.ready(kind) else Words.t("boostNoFinish")]
 
 
@@ -1267,7 +1316,7 @@ func offer_boost(kind: String) -> void:
 ## The pay of a golden job again, for an ad or gems.
 func offer_double(pay: float) -> void:
 	var gems := int(Data.ads.jobDouble.gems)
-	ask("star", Words.t("jobDoubleTitle"), Words.t("jobDoubleBody", {"cash": Economy.format_cash(pay)}), gems, "double-job", func(by_ad: bool) -> void:
+	ask("star", Words.t("jobDoubleTitle"), Words.t("freeDoubleBody" if _rules.purchases.no_ads() else "jobDoubleBody", {"cash": Economy.format_cash(pay)}), gems, "double-job", func(by_ad: bool) -> void:
 		if not by_ad:
 			_state.gems -= gems
 		_rules.double_job(pay))
@@ -1286,6 +1335,9 @@ func ask(icon: String, title: String, words: String, gems: int, reward_id: Strin
 	_offer_title.text = title
 	_offer_words.text = words
 	_offer_ad.visible = by_ad and _rules.ads.has_rewarded()
+	_offer_ad.text = Words.t("free") if _rules.purchases.no_ads() else "📺 " + Words.t("watchAd")
+	# (Nothing to pay gems for when it's free, but a building: they finish it, where an ad only halves the wait.)
+	_offer_yes.visible = not (_offer_ad.visible and _rules.purchases.no_ads()) or reward_id == BOOST_REWARDS.build
 	_offer_yes.text = "💎 %d" % gems
 	_offer_yes.disabled = _state.gems < gems
 	_offer.open()

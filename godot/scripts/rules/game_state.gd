@@ -56,6 +56,8 @@ var counts: Dictionary = {}
 var franchise_stars := 0.0
 ## The boutique: what's bought and worn (see new_wardrobe()).
 var wardrobe: Dictionary = new_wardrobe()
+## Bought with money (Purchases; the Android version only): {noAds, settled: marks of the payments whose gems were given}.
+var store: Dictionary = {"noAds": false, "settled": []}
 ## Wall-clock ms of the last save (0: never saved). Offline earnings count from it.
 var saved_at := 0.0
 

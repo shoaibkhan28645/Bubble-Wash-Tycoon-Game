@@ -44,6 +44,15 @@ func _panels() -> Dictionary:
 		"calendar": func() -> void: _hud().daily.open_calendar(),
 		"missions": func() -> void: _hud().daily.open_missions(),
 		"shop_today": func() -> void: _open_shop("today"),
+		"store": func() -> void: _open_store(false),
+		"store_owned": func() -> void: _open_store(true),
+		"boosts_free": func() -> void:
+			_open_store(true)
+			_hud().shop.close()
+			_open_shop("boosts"),
+		"offer_free": func() -> void:
+			_open_store(true)
+			_hud().shop.offer_boost("speed"),
 		"shop_outfit": func() -> void: _open_shop("outfit", "tan"),
 		"shop_hat": func() -> void: _open_shop("hat", "wizard"),
 		"shop_trail": func() -> void: _open_shop("trail", "bubbles"),
@@ -67,6 +76,17 @@ func _panels() -> Dictionary:
 		"play_all": _all_out,
 		"upgrades": func() -> void: _hud().upgrades.open("bay1", "Wash bay 1", func() -> Array[Dictionary]: return _game.rules.upgrades.rows("bay1"), func() -> float: return 900.0),
 	}
+
+
+## The shop's gem packs at prices as long as they get, before the "no ads" pack is bought or after.
+func _open_store(owned: bool) -> void:
+	var store := Purchases.Pretend.new()
+	store.price = "Rs 1,400.00"
+	_game.rules.purchases.start(store, func() -> bool: return true)
+	if owned:
+		_game.rules.purchases.buy(Purchases.NO_ADS)
+	_open_shop("today")
+	_hud().shop._to_store()
 
 
 ## The shop with a few things bought, on one tab, one thing picked.

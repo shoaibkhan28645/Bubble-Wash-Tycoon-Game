@@ -54,6 +54,9 @@ func _init() -> void:
 	_steps.append(_check_top)
 	_steps.append(_check_nudge)
 	_steps.append(_check_ads)
+	_steps.append(_check_store_shut)
+	_steps.append(_check_store_open)
+	_steps.append(_check_store_bought)
 	_steps.append(_card_waits)
 	_steps.append(func() -> void:
 		_expect(_hud().card_item.is_empty() and _hud().shop.visible, "a story card waits while the shop is open")
@@ -270,6 +273,59 @@ func _check_ads() -> void:
 	state.unlocked.erase("dryer")
 	_expect(ads.asked == ["double-offline-cash", "speed-boost", "speed-boost"], "the ads asked for: %s" % [ads.asked])
 	rules.ads.backend = hidden
+
+
+## The buttons on the shop's page that say `words`.
+func _shop_buttons(words: String) -> Array:
+	return _hud().shop._body.find_children("*", "Button", true, false).filter(func(b: Button) -> bool:
+		return b.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text == words))
+
+
+## The shop's gem packs: only with a store; bought at a tap, the page showing what changed.
+func _check_store_shut() -> void:
+	_hud().shop.open("today")
+	_expect(_shop_buttons("TEST").is_empty(), "nothing's sold for money without a store")
+	_game.rules.purchases.start(Purchases.Pretend.new(), func() -> bool: return true)
+
+
+func _check_store_open() -> void:
+	var state: GameState = _game.state
+	var packs := _shop_buttons("TEST")
+	_expect(packs.size() == Purchases.PRODUCTS.size(), "everything on sale has its button (%d)" % packs.size())
+	var gems := state.gems
+	if packs.size() > 1:
+		packs[1].pressed.emit()
+		packs[0].pressed.emit()
+	_expect(state.gems == gems + 200.0 and state.store.noAds, "gems and no ads, each at a tap (%s)" % state.gems)
+	state.gems = gems
+
+
+func _check_store_bought() -> void:
+	var hud := _hud()
+	var rules: RoadsideRules = _game.rules
+	var state: GameState = _game.state
+	_expect(_shop_buttons("TEST").size() == Purchases.PRODUCTS.size() - 1, "no ads isn't sold twice")
+	hud.shop._show_tab("hat")
+	hud.shop._to_store()
+	_expect(hud.shop._more.visible and hud.shop._tab == "today", "the gem counter leads to the packs")
+	hud.shop.close()
+	hud.welcome_back({"cash": 100.0, "seconds": 900.0})
+	var cash := state.cash
+	_expect(hud._welcome_twice.visible and hud._welcome_twice.text == Words.t("collectDouble"), "the welcome-back cash doubled, with no ad on the button (%s)" % hud._welcome_twice.text)
+	hud._welcome_twice.pressed.emit()
+	_expect(state.cash == cash + 100.0, "and without one")
+	state.cash = cash
+	state.unlocked.append_array(["attendant", "dryer"])
+	hud.shop.offer_boost("speed")
+	_expect(hud.shop._offer_ad.visible and hud.shop._offer_ad.text == Words.t("free") and not hud.shop._offer_yes.visible, "a boost is free")
+	hud.shop._offer_ad.pressed.emit()
+	_expect(state.boost_seconds > 0.0, "and comes")
+	state.boost_seconds = 0.0
+	state.unlocked.erase("attendant")
+	state.unlocked.erase("dryer")
+	rules.purchases.start(Purchases.Backend.new(), func() -> bool: return true)
+	state.store = {"noAds": false, "settled": []}
+	rules.toasts.clear()
 
 
 ## A story card that comes while the shop is open.

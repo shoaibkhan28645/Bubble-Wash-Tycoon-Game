@@ -114,10 +114,6 @@ func _ready() -> void:
 	rules = RoadsideRules.new(state, false)
 	if test_run and args.has("--pretend-ads"):
 		rules.ads.backend = Ads.Pretend.new()
-	elif not test_run:
-		var admob := AdMob.start(get_tree(), ProjectSettings.get_setting("tycoon/ads/units", {}), _note)
-		if admob != null:
-			rules.ads.backend = admob
 	for arg in args:
 		if test_run and arg.begins_with("--hero="):
 			var at := arg.trim_prefix("--hero=").split_floats(",")
@@ -157,11 +153,12 @@ func _ready() -> void:
 		_pause_between()
 	hud.on_paused = _pause_between
 	hud.goals.claimed.connect(func(id: String, gems: int) -> void: rules.stats.event("goal_claimed", {"goal_id": id, "town": state.current_town, "gems": gems}))
-	var ads := rules.ads.backend as AdMob
-	if ads != null:
-		hud.on_privacy = ads.change_consent
-		hud.privacy_out = ads.can_change_consent
+	_open_store(args.has("--pretend-store") if test_run else Purchases.trial(OS.get_user_data_dir()))
+	if not test_run:
+		rules.purchases.changed.connect(_start_ads)
+		_start_ads()
 	hud.ads_out = rules.ads.has_rewarded
+	hud.ad_label = rules.ads.label
 	hud.on_double = func(cash: float) -> void:
 		hud.shop.watch("double-offline-cash", func() -> void: rules.double_offline(cash))
 	hud.on_starter_picked = func(id: String) -> void: rules.pick_starter(id)
@@ -243,6 +240,8 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_RESUMED:
 		_session_mark("running")
 		_note("back")
+		if rules != null:
+			rules.purchases.look()
 		# A long time away counts as time away (the game stayed open in the background, so nothing else paid it).
 		if _away_since > 0.0 and WallClock.now_ms() - _away_since >= Data.tuning.offline.resumeAwaySeconds * 1000.0:
 			var earned := Offline.collect(state, _away_since, WallClock.now_ms())
@@ -270,6 +269,33 @@ func _back() -> void:
 		return
 	_leave_until = now + LEAVE_SECONDS
 	hud.toast("Press back again to leave", true)
+
+
+## Purchases: Google Play's, or a pretend store (tests, and the trial version). None while the game can't be saved:
+## what's bought would be lost.
+func _open_store(pretend: bool) -> void:
+	var store: Purchases.Backend = null
+	if pretend:
+		store = Purchases.Pretend.new()
+		_note("store: the pretend one, nothing's paid")
+	elif saves.enabled:
+		store = PlayBilling.open(get_tree(), _note)
+	if store != null:
+		rules.purchases.start(store, func() -> bool:
+			_save("a purchase")
+			return saves.error == "")
+
+
+## Google's ads, unless the player owns the "no ads" pack (then no consent is asked for either). Once.
+func _start_ads() -> void:
+	if rules.ads.backend is AdMob or rules.purchases.no_ads():
+		return
+	var ads := AdMob.start(get_tree(), ProjectSettings.get_setting("tycoon/ads/units", {}), _note)
+	if ads == null:
+		return
+	rules.ads.backend = ads
+	hud.on_privacy = ads.change_consent
+	hud.privacy_out = ads.can_change_consent
 
 
 ## Saves now, noting it in the log (with how long it took, and anything that went wrong).
@@ -389,9 +415,8 @@ func _warm_frame() -> void:
 	sounds.music("roadside")
 	_note("ready")
 	var engine := Time.get_ticks_msec() / 1000.0
-	WorkerThreadPool.add_task(func() -> void:
-		var since := MemoryProbe.seconds_running()
-		print("playable %s after the tap (%.1f s of it since Godot started)" % ["%.1f s" % since if since >= 0.0 else "an unknown time", engine]))
+	var since := MemoryProbe.seconds_running()
+	print("playable %s after the tap (%.1f s of it since Godot started)" % ["%.1f s" % since if since >= 0.0 else "an unknown time", engine])
 	# The rest of the town's models are read in the background while the first pads are built.
 	BuildingView.read_ahead()
 	dresser.read_ahead()

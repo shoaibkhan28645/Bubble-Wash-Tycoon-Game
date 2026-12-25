@@ -92,6 +92,26 @@ library works, and offers no ads. The ads are Google's test ads until the projec
 (`tycoon/ads/app_id`, and `tycoon/ads/units` with `rewarded` and `interstitial`): never tap real ones while testing.
 `tests/admob_test.gd` runs all of it against a stand-in for the library.
 
+## Purchases
+
+The Android version also sells gem packs and a "no ads" pack (`Purchases`, `scripts/rules/purchases.gd`), in the shop
+under Today. The products are made in the Play Console with these ids, as one-time products; their prices are set
+there and shown as Google writes them:
+
+| Id | What it gives |
+| --- | --- |
+| `no_ads` | no full-screen ads, and every ad's reward without watching (kept for good) |
+| `gems_small` | 200 gems |
+| `gems_medium` | 700 gems |
+| `gems_large` | 2,000 gems |
+
+A payment pays once: its gems and its mark go into the save together, and only then is Google told it's used up.
+On Android the backend is `PlayBilling` (`scripts/platform/play_billing.gd`), through Godot's own Google Play Billing
+library, which `npm run godot:plugins` builds too. It only sells in a copy that came from Google Play.
+
+The trial version (a package name that ends in `.trial`) has a pretend store instead: every price says TEST, nothing
+is paid, and "no ads" lasts until the game is closed. Any other package name gets Google's store. `tests/play_billing_test.gd` runs the real connection against a stand-in for the library.
+
 ## Analytics
 
 `Stats` (`scripts/rules/stats.gd`) tells its `backend` the steps a player reaches, each once, and what they do in the

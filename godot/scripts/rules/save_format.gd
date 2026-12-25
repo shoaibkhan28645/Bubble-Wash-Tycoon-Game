@@ -1,7 +1,8 @@
 class_name SaveFormat
 extends RefCounted
 ## The game's save as text: the web game's format (src/core/migrate.ts), version 17, field for field, so a save reads
-## the same in both. Reading repairs each field on its own: a broken one goes back to a new game's, the rest are kept.
+## the same in both (but for `store`, what was bought with money, which only the Android version sells and the web
+## game's reader passes over). Reading repairs each field on its own: a broken one goes back to a new game's, the rest are kept.
 ##
 ## The Android version started at version 17, so it has no older saves to bring up to date: one from before that can't
 ## be read, and is never overwritten (see SaveStore). Text with no version isn't a save.
@@ -35,6 +36,8 @@ static func serialize(state: GameState) -> String:
 		"franchiseStars": state.franchise_stars,
 		"wardrobe": state.wardrobe,
 	})
+	if state.store.noAds or not state.store.settled.is_empty():
+		out.store = state.store
 	return JSON.stringify(out, "", false, true)
 
 
@@ -91,6 +94,8 @@ static func _sanitize(save: Dictionary) -> GameState:
 	state.counts = _level_map(save.get("counts"))
 	state.franchise_stars = floorf(_non_negative(save.get("franchiseStars"), 0.0))
 	state.wardrobe = _wardrobe(save.get("wardrobe"))
+	if save.get("store") is Dictionary:
+		state.store = {"noAds": save.store.get("noAds") is bool and save.store.noAds, "settled": _string_list(save.store.get("settled"))}
 	state.saved_at = _non_negative(save.get("savedAt"), 0.0)
 	return state
 

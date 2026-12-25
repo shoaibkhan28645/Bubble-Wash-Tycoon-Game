@@ -99,7 +99,7 @@ func update(dt: float) -> void:
 	for kind: String in BOOST_ICONS:
 		key += "|%d" % ceili(_rules.boosts.left(kind)) if _rules.boosts.wanted(kind) else "|-"
 	# What pays for a boost: an ad, or gems where there are none.
-	var pays := "📺" if _rules.ads.has_rewarded() else "💎"
+	var pays := Words.t("free") if _rules.purchases.no_ads() else "📺" if _rules.ads.has_rewarded() else "💎"
 	key += pays
 	if key != _shown:
 		_shown = key

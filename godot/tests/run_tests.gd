@@ -12,6 +12,7 @@ extends SceneTree
 ##    itself, and what's only earned is handed over.
 ##  - ads: one at a time and no more often than the rules say, a reward only for one watched to the end, and what each
 ##    reward gives.
+##  - purchases: a payment pays once whatever goes wrong, and "no ads" does what it says.
 ##  - passing: traffic along Main Street drives the whole way through, both ways, and only comes on where there's room.
 
 const DT := 1.0 / 30.0
@@ -32,6 +33,7 @@ func _init() -> void:
 	failures.append_array(_shop())
 	failures.append_array(_suggestions())
 	failures.append_array(_ads())
+	failures.append_array(_purchases())
 	failures.append_array(_passing())
 	failures.append_array(errors.found())
 	for f in failures:
@@ -114,6 +116,119 @@ class SlowAds:
 
 	func show_interstitial(done: Callable) -> void:
 		waiting = done
+
+
+## Purchases: a payment pays once whatever goes wrong, "no ads" does what it says and is the store's to remember.
+func _purchases() -> Array[String]:
+	var failures: Array[String] = []
+	var expect := func(ok: bool, what: String) -> void:
+		if not ok:
+			failures.append("purchases: " + what)
+	var state := GameState.new()
+	state.gems = 10.0
+	var rules := RoadsideRules.new(state, false)
+	var kept := Stats.Kept.new()
+	rules.stats.backend = kept
+	var bought := rules.purchases
+	expect.call(bought.on_sale().is_empty(), "nothing's sold without a store")
+	bought.buy("gems_small")
+	expect.call(bought.buying == "" and state.gems == 10.0, "nor bought")
+	# The save as last written, and whether writing works.
+	var written := [SaveFormat.serialize(state)]
+	var works := [true]
+	var store := Purchases.Pretend.new()
+	var save := func() -> bool:
+		if works[0]:
+			written[0] = SaveFormat.serialize(state)
+		return works[0]
+	bought.start(store, save)
+	expect.call(bought.on_sale().map(func(p: Dictionary) -> String: return p.id) == Purchases.PRODUCTS.keys(), "everything's on sale (%s)" % [bought.on_sale()])
+
+	bought.buy("gems_small")
+	expect.call(state.gems == 210.0 and store.held.is_empty() and bought.buying == "", "a pack's gems, and it's used up (%s, %s)" % [state.gems, store.held])
+	expect.call(SaveFormat.parse(written[0]).state.gems == 210.0, "they're saved at once")
+	expect.call(kept.sent == [["purchase", {"product_id": "gems_small", "town": "roadside"}]], "the analytics hear of it once (%s)" % [kept.sent])
+	bought.buy("gems_small")
+	expect.call(state.gems == 410.0, "it can be bought again (%s)" % state.gems)
+
+	# The save can't be written: the store isn't told, and hears once it can be. The gems come once.
+	works[0] = false
+	bought.buy("gems_medium")
+	expect.call(state.gems == 1110.0 and store.held.size() == 1, "not used up before it's saved (%s, %d held)" % [state.gems, store.held.size()])
+	bought.look()
+	expect.call(state.gems == 1110.0 and store.held.size() == 1, "asked again: not twice")
+	# The game was lost there, and starts from its last save: the gems come now.
+	var again := GameState.new()
+	var back: GameState = SaveFormat.parse(written[0]).state
+	var next := Purchases.new(back, func(_words: String, _good: bool) -> void: pass, func(_event: String, _data: Dictionary) -> void: pass)
+	next.start(store, func() -> bool: return false)
+	expect.call(back.gems == 1110.0 and store.held.size() == 1, "lost before it was saved: given on the next start (%s)" % back.gems)
+	# Saved, but closed before the store heard: used up on the next start, and nothing more given.
+	var later: GameState = SaveFormat.parse(SaveFormat.serialize(back)).state
+	next = Purchases.new(later, func(_words: String, _good: bool) -> void: pass, func(_event: String, _data: Dictionary) -> void: pass)
+	next.start(store, func() -> bool: return true)
+	expect.call(later.gems == 1110.0 and store.held.is_empty(), "saved before the store heard: not given twice (%s, %d held)" % [later.gems, store.held.size()])
+	# (The store speaks to the game that opened it last.)
+	works[0] = true
+	bought.start(store, save)
+	state.gems = 0.0
+	rules.toasts.clear()
+
+	# A payment still on its way, one called off, one refused.
+	store.goes = "waiting"
+	bought.buy("gems_large")
+	expect.call(state.gems == 0.0 and rules.toasts == [Words.t("storeWaiting")] and store.held.size() == 1, "nothing before the money's there (%s)" % [rules.toasts])
+	bought.look()
+	expect.call(state.gems == 0.0 and rules.toasts.size() == 1, "and it's said only once")
+	store.held[0].paid = true
+	bought.look()
+	expect.call(state.gems == 2000.0 and store.held.is_empty(), "the gems once it's paid (%s)" % state.gems)
+	rules.toasts.clear()
+	store.goes = "cancelled"
+	bought.buy("gems_large")
+	expect.call(rules.toasts.is_empty() and bought.buying == "", "called off: nothing said")
+	store.goes = "failed"
+	bought.buy("gems_large")
+	expect.call(rules.toasts == [Words.t("storeFailed")] and state.gems == 2000.0, "refused: said so")
+	store.goes = "paid"
+	store.heard.call([{"token": "two", "products": ["gems_small"], "quantity": 2, "paid": true, "confirmed": false}, {"token": "odd", "products": ["something_else"], "quantity": 1, "paid": true, "confirmed": false}], false)
+	expect.call(state.gems == 2400.0, "two packs in one payment; a product this version doesn't know is left alone (%s)" % state.gems)
+
+	# "No ads": rewards without watching, no full-screen ads, even without an ad service.
+	kept.sent.clear()
+	expect.call(not rules.ads.has_rewarded() and rules.ads.label("x") == "📺 x", "ads as they were")
+	bought.buy(Purchases.NO_ADS)
+	expect.call(bought.no_ads() and store.held.size() == 1 and store.held[0].confirmed, "owned, confirmed and not used up")
+	expect.call(not bought.on_sale().any(func(p: Dictionary) -> bool: return p.id == Purchases.NO_ADS), "and no longer on sale")
+	var ads := Ads.Pretend.new()
+	rules.ads.backend = Ads.Backend.new()
+	var got := []
+	rules.ads.rewarded("gems", func(ok: bool) -> void: got.append(ok))
+	expect.call(got == [true] and rules.ads.has_rewarded() and rules.ads.label("x") == "x", "the reward without an ad (%s)" % [got])
+	rules.ads.backend = ads
+	rules.ads.rewarded("gems", func(ok: bool) -> void: got.append(ok))
+	var clock := [1.0e12]
+	var quiet := Ads.new(func() -> float: return 5000.0, func() -> float: return clock[0])
+	quiet.backend = ads
+	quiet.skips = bought.no_ads
+	clock[0] += 1.0e7
+	quiet.between_screens()
+	expect.call(got == [true, true] and ads.asked.is_empty(), "no ad of either kind plays (%s)" % [ads.asked])
+	quiet.skips = func() -> bool: return false
+	quiet.between_screens()
+	expect.call(ads.asked == ["interstitial"], "(one would have)")
+	expect.call(kept.sent.map(func(e: Array) -> String: return e[0]) == ["purchase", "ad_skipped", "ad_skipped"], "the analytics hear of both (%s)" % [kept.sent])
+	expect.call(SaveFormat.parse(written[0]).state.store.noAds, "it's saved, so it holds without the internet too")
+	next = Purchases.new(again, func(_words: String, _good: bool) -> void: failures.append("purchases: found again without a word"), func(_event: String, _data: Dictionary) -> void: failures.append("purchases: found again, not bought again"))
+	next.start(store, func() -> bool: return true)
+	expect.call(again.store.noAds, "owned on a new phone too")
+	store.held.clear()
+	bought.start(store, save)
+	expect.call(not bought.no_ads(), "the money given back: ads again")
+	expect.call(SaveFormat.serialize(GameState.new()).find("store") < 0, "a game that bought nothing is saved as the web's")
+	expect.call(Purchases.trial("/data/user/0/com.mainstreettycoon.trial/files") and not Purchases.trial("/data/user/0/com.mainstreettycoon.game/files") and not Purchases.trial("/data/user/0/com.trial.game/files") and not Purchases.trial(OS.get_user_data_dir()), "the pretend store is only the trial version's")
+	print("purchases: %d failed" % failures.size())
+	return failures
 
 
 ## Ads: one at a time, a reward only for one watched to the end, full-screen ones as rarely as the rules say, and

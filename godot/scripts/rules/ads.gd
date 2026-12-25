@@ -42,8 +42,11 @@ class Pretend:
 
 
 var backend := Backend.new()
-## Told of each ad once it's over: what for (a reward id, or "between_screens"), and whether it was watched, or shown.
-var told: Callable = func(_what: String, _ok: bool) -> void: pass
+## Told of each ad once it's over: what for (a reward id, or "between_screens"), and how it went: "shown" (and watched),
+## "missed", or "skipped" (its reward came without it).
+var told: Callable = func(_what: String, _how: String) -> void: pass
+## Whether the player owns the "no ads" pack (Purchases): rewards come without watching, and no full-screen ad plays.
+var skips: Callable = func() -> bool: return false
 ## An ad is playing (one at a time).
 var busy := false
 var _play_seconds: Callable
@@ -70,31 +73,40 @@ static func interstitial_allowed(now: float, last_ad: float, session_start: floa
 
 ## Whether to offer ads for rewards.
 func has_rewarded() -> bool:
-	return backend.has_rewarded()
+	return skips.call() or backend.has_rewarded()
 
 
-## Plays an ad for a reward, then `done(watched)`: true only if it was watched to the end.
+## The words of a button that pays with an ad: marked as one, unless ads are skipped.
+func label(words: String) -> String:
+	return words if skips.call() else "📺 " + words
+
+
+## Plays an ad for a reward, then `done(watched)`: true only if it was watched to the end (or ads are skipped).
 func rewarded(reward_id: String, done: Callable) -> void:
 	if busy or not has_rewarded():
 		done.call(false)
 		return
+	if skips.call():
+		told.call(reward_id, "skipped")
+		done.call(true)
+		return
 	busy = true
 	backend.show_rewarded(reward_id, _once(func(watched: bool) -> void:
 		_last_ad = _now.call()
-		told.call(reward_id, watched)
+		told.call(reward_id, "shown" if watched else "missed")
 		done.call(watched)))
 
 
 ## Between two screens (a natural pause): a full-screen ad, if the limits allow one. One that wasn't shown doesn't
 ## start the wait for the next.
 func between_screens() -> void:
-	if busy or not interstitial_allowed(_now.call(), _last_ad, _session_start, _play_seconds.call()):
+	if busy or skips.call() or not interstitial_allowed(_now.call(), _last_ad, _session_start, _play_seconds.call()):
 		return
 	busy = true
 	backend.show_interstitial(_once(func(shown: bool) -> void:
 		if shown:
 			_last_ad = _now.call()
-		told.call("between_screens", shown)))
+		told.call("between_screens", "shown" if shown else "missed")))
 
 
 ## What a backend calls when an ad's over: `over` runs the first time only.

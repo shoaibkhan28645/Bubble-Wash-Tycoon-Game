@@ -128,6 +128,7 @@ var suggestions: Suggestions
 ## Rush job pay so far this session.
 var jobs_paid := 0.0
 var ads: Ads
+var purchases: Purchases
 var stats := Stats.new()
 ## A golden job's pay the hero may have again, for an ad or gems (0: no offer now); the scene asks.
 var double_offer := 0.0
@@ -205,7 +206,9 @@ func _init(game_state: GameState, slice_only := true, rand: Callable = randf) ->
 	_rand = rand
 	goals_open = TownGoals.all_done(state)
 	ads = Ads.new(func() -> float: return state.play_seconds)
-	ads.told = func(what: String, ok: bool) -> void: stats.event("ad_shown" if ok else "ad_missed", {"ad_for": what, "town": state.current_town})
+	ads.told = func(what: String, how: String) -> void: stats.event("ad_" + how, {"ad_for": what, "town": state.current_town})
+	ads.skips = func() -> bool: return state.store.noAds
+	purchases = Purchases.new(state, _say_bought, func(event: String, data: Dictionary) -> void: stats.event(event, data))
 	jobs = JobBoard.new(Data.jobs.jobs, Data.jobs.tuning, rand)
 	_last_cash = state.cash
 	pads = PadSystem.new(layout, Data.tuning.pads, state, fx, _on_built, _on_started, func(id: String) -> bool: return not _slice_only or SLICE_PADS.has(id))
@@ -697,6 +700,13 @@ func _walk_length(from: Vector2, to: Vector2) -> float:
 		length += at.distance_to(p)
 		at = p
 	return length
+
+
+## A word about a purchase, with a fanfare if it's good news.
+func _say_bought(words: String, good: bool) -> void:
+	toasts.append(words)
+	if good:
+		fx.sound("reward")
 
 
 ## Records a one-off milestone ("washed", "collected"...).
