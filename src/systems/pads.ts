@@ -6,7 +6,7 @@ import type { SoundManager } from '../audio/sound';
 import { PadModel } from '../render/models/padModel';
 import type { Label, WorldLabels } from '../ui/worldLabels';
 import { startBuild } from './construction';
-import { formatCash, padDrain } from './economy';
+import { formatCash, padDrain, padRefund } from './economy';
 import { allGoalsDone, goalsSummary } from './townGoals';
 import { goalText } from '../ui/goalsBar';
 import { icon } from '../ui/icons';
@@ -227,6 +227,11 @@ export class PadSystem {
       this.current = null;
       this.complete(def, at);
       return;
+    }
+    const refund = padRefund(def.cost, this.state.padPaid[def.id] ?? 0);
+    if (refund > 0) {
+      this.state.cash += refund;
+      this.state.padPaid[def.id] = def.cost;
     }
     const model = new PadModel();
     model.group.position.set(at.x, 0, at.z);

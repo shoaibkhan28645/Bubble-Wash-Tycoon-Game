@@ -56,6 +56,11 @@ export function padDrain(
   return Math.max(0, Math.min(cost - paid, cash, rate * dt));
 }
 
+/** Paid into a pad beyond its price (an update made it cheaper since): handed back to the player. */
+export function padRefund(cost: number, paid: number): number {
+  return Math.max(0, paid - cost);
+}
+
 /** Built stages, optionally only those done at one kind of station. */
 export function builtStages(unlocked: readonly string[], station?: StageDef['station']): StageDef[] {
   const stages: StageDef[] = [];

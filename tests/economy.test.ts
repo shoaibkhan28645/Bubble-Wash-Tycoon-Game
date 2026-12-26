@@ -8,6 +8,7 @@ import {
   levelStep,
   nextStars,
   padDrain,
+  padRefund,
   queueSpots,
   spawnSeconds,
   tipFor,
@@ -61,6 +62,14 @@ describe('builtStages', () => {
     const all = ['bay1', 'soap', 'dryer', 'wax'];
     expect(builtStages(all, 'bay').map((s) => s.id)).toEqual(['prerinse', 'foam']);
     expect(builtStages(all, 'dryer').map((s) => s.id)).toEqual(['dry']);
+  });
+});
+
+describe('padRefund', () => {
+  it('hands back what was paid beyond the price, for a pad an update made cheaper', () => {
+    expect(padRefund(400, 500)).toBe(100);
+    expect(padRefund(400, 400)).toBe(0);
+    expect(padRefund(400, 120)).toBe(0);
   });
 });
 
