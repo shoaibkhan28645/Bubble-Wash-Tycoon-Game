@@ -27,6 +27,15 @@ describe('roadside pads.json', () => {
     expect(at('pump2')).toBeGreaterThan(at('pump1'));
   });
 
+  it('the first nine purchases keep coming: none waits over two minutes, and the shop clerk is hired by minute five', () => {
+    // Live stats (1.4.4): over half the players who hired their first helper left in the next few minutes, and those
+    // who stayed took eight minutes to reach the Mini-Mart.
+    const early = ROADSIDE.pads.slice(0, 10);
+    expect(early.at(-1)!.id).toBe('dryer');
+    for (let i = 1; i < early.length; i++) expect(early[i]!.targetMinute - early[i - 1]!.targetMinute, early[i]!.id).toBeLessThanOrEqual(2);
+    expect(early.find((p) => p.id === 'clerk')!.targetMinute).toBeLessThanOrEqual(5);
+  });
+
   it('costs and target times only go up', () => {
     for (let i = 1; i < ROADSIDE.pads.length; i++) {
       expect(ROADSIDE.pads[i]!.cost).toBeGreaterThan(ROADSIDE.pads[i - 1]!.cost);

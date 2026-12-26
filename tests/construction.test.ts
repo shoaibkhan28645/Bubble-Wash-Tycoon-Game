@@ -50,9 +50,9 @@ describe('construction timers', () => {
     expect(formatClock(4 * 3600)).toBe('4:00:00');
   });
 
-  it('only buildings take time, and none in the first five minutes of play', () => {
+  it('only buildings take time, and in the first five minutes of play none for more than ten seconds', () => {
     for (const pad of ROADSIDE.pads) {
-      if (pad.buildSeconds) expect(pad.targetMinute, pad.id).toBeGreaterThan(5);
+      if (pad.buildSeconds && pad.targetMinute <= 5) expect(pad.buildSeconds, pad.id).toBeLessThanOrEqual(10);
     }
     expect(ROADSIDE.pads.find((p) => p.id === 'mart')?.buildSeconds).toBeGreaterThan(0);
   });
