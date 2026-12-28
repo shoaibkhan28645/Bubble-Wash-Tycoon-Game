@@ -16,6 +16,17 @@ const THINGS := {
 		{"disc": [0.13, 0.05, 12], "color": "#e0a050", "at": Vector3(0, 0.37, 0)},
 		{"disc": [0.135, 0.03, 12], "color": "#7a4a2a", "at": Vector3(0, 0.41, 0)},
 		{"disc": [0.13, 0.05, 12], "color": "#e8b060", "at": Vector3(0, 0.45, 0)}],
+	# A wooden box tied with a red ribbon.
+	"rush": [
+		{"box": Vector3(0.5, 0.32, 0.4), "color": "#c08a55", "at": Vector3(0, 0.16, 0)},
+		{"box": Vector3(0.52, 0.05, 0.42), "color": "#8f6036", "at": Vector3(0, 0.3, 0)},
+		{"box": Vector3(0.08, 0.33, 0.42), "color": "#ff5a5f", "at": Vector3(0, 0.165, 0)},
+		{"ball": [0.08, 6], "color": "#ff5a5f", "at": Vector3(0, 0.36, 0)}],
+	# A bucket of water.
+	"bucket": [
+		{"disc": [0.17, 0.3, 12], "color": "#9aa4b0", "at": Vector3(0, 0.15, 0)},
+		{"disc": [0.15, 0.02, 12], "color": "#4fb6f0", "at": Vector3(0, 0.29, 0)},
+		{"box": Vector3(0.36, 0.02, 0.02), "color": "#6a7480", "at": Vector3(0, 0.42, 0)}],
 }
 ## Things are drawn this much larger than life, on the ground and on the hero's back.
 const THING_SCALE := 1.5
@@ -28,9 +39,36 @@ const BEAM := Color("#ffd24a")
 
 static var _meshes := {}
 
+
+## An animal following the hero (a calf): it bobs and rocks as it trots, and hops for joy.
+class Critter:
+	extends Node3D
+	var _body: Node3D
+	var _time := randf() * 10.0
+	var _hop := 0.0
+
+	func _init(body: Node3D) -> void:
+		_body = body
+		add_child(body)
+
+	func show_at(at: Vector2, heading: float, speed: float) -> void:
+		var dt := get_process_delta_time()
+		_time += dt
+		position = Vector3(at.x, 0, at.y)
+		rotation.y = heading
+		var trot := 1.0 if speed > 0.3 else 0.0
+		_hop = maxf(0.0, _hop - dt)
+		var jump := sin(_hop / 0.5 * PI) * 0.35 if _hop > 0.0 else 0.0
+		_body.position.y = trot * absf(sin(_time * 10.0)) * 0.08 + jump
+		_body.rotation.x = trot * sin(_time * 10.0) * 0.07
+
+	func cheer() -> void:
+		_hop = 0.5
+
+
 var _rules: TownRules
+var _town: TownView
 var _labels: WorldLabels
-var _look: Look
 var _marker := Node3D.new()
 var _ring: MeshInstance3D
 var _beam: MeshInstance3D
@@ -43,7 +81,7 @@ var _job: JobBoard.Job = null
 var _things: Array[Dictionary] = []
 var _held: Array[Node3D] = []
 var _car: CarView
-## {"view": PersonView, "pin", "pill", "at": Vector2} or {}.
+## {"view": PersonView or Critter, "pin", "pill", "at": Vector2} or {}.
 var _person := {}
 var _waiting := {}
 ## Those done with, staying a moment: [{"node": Node3D, "pin" or null, "left": float}].
@@ -52,10 +90,10 @@ var _people := 0
 var _time := 0.0
 
 
-func _init(rules: TownRules, labels: WorldLabels, look: Look) -> void:
+func _init(rules: TownRules, labels: WorldLabels, town: TownView) -> void:
 	_rules = rules
 	_labels = labels
-	_look = look
+	_town = town
 	_ring = _glow_mesh(_ring_mesh(), Color(GOLD, 0.85))
 	_ring.position.y = 0.12
 	_beam = _glow_mesh(_beam_mesh(), Color(BEAM, 0.22))
@@ -121,9 +159,10 @@ func _begin(job: JobBoard.Job) -> void:
 		"deliver":
 			_things.append({"item": job.from, "node": _thing(kind, job.from.at)})
 		"work":
-			_things.append({"item": job.from, "node": _vip(job.from)})
+			_things.append({"item": job.from, "node": _thing(kind, job.from.at) if THINGS.has(kind) else _vip(job.from)})
 		"escort":
-			_person = _someone(job.from.at, "🤔")
+			var calf: bool = def.get("who", "") == "calf"
+			_person = _someone(job.from.at, "🐮❓" if calf else "🤔", _town.job_thing("calf") if calf else null)
 	if not job.to.is_empty() and (def.pattern == "deliver" or def.pattern == "escort") and def.get("waiting", "adult") != "none":
 		_waiting = _someone(job.to.at, "😟" if def.pattern == "escort" else "%s❓" % def.icon)
 	_paint(_ring, Color(Color("#fff09a") if job.golden else GOLD, 0.85))
@@ -199,7 +238,7 @@ func _show_people(dt: float, job: JobBoard.Job) -> void:
 		_person.view.show_at(at, _person.heading, _person.speed)
 		_person.pin.at = Vector3(at.x, 2.1, at.y)
 		if job.following:
-			_person.pill.say("🙂")
+			_person.pill.say("🐮" if job.def.get("who", "") == "calf" else "🙂")
 	if not _waiting.is_empty():
 		var look: Vector2 = job.person if job.person != null else hero
 		var at: Vector2 = _waiting.at
@@ -256,7 +295,7 @@ func _let_go(dt: float) -> void:
 		var gone := _leaving[i]
 		gone.left -= dt
 		if gone.left > 0.0:
-			if gone.node is PersonView:
+			if gone.has("at"):
 				gone.node.show_at(gone.at, gone.heading, 0.0)
 			continue
 		(gone.node as Node3D).queue_free()
@@ -266,6 +305,11 @@ func _let_go(dt: float) -> void:
 
 
 func _thing(kind: String, at: Vector2) -> Node3D:
+	var model := _town.job_thing(kind)
+	if model != null:
+		model.position = Vector3(at.x, 0.05, at.y)
+		add_child(model)
+		return model
 	if not _meshes.has(kind):
 		_meshes[kind] = Kit.mesh(THINGS.get(kind, THINGS.spill))
 	var node := MeshInstance3D.new()
@@ -294,11 +338,11 @@ func _vip(spot: Dictionary) -> Node3D:
 	return _car
 
 
-func _someone(at: Vector2, mood: String) -> Dictionary:
-	var view := VisitorsView.person(_people, _look)
+func _someone(at: Vector2, mood: String, animal: Node3D = null) -> Dictionary:
+	var view: Node3D = Critter.new(animal) if animal != null else _town.job_person(_people)
 	_people += 1
 	add_child(view)
-	view.show_at(at, 0.0, 0.0)
+	view.call("show_at", at, 0.0, 0.0)
 	var pill := UiPill.new(Color.WHITE, 16, 7, 2)
 	pill.say(mood)
 	return {"view": view, "pill": pill, "pin": _labels.add(pill, Vector3(at.x, 2.1, at.y)), "at": at, "heading": 0.0, "speed": 0.0}

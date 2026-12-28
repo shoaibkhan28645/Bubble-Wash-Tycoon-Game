@@ -1,14 +1,12 @@
+class_name TownScene
 extends Node3D
-## The Roadside car wash, playable. The lot exported from the web game (scripts/export-godot-scene.cjs)
-## with its sun, sky and fog; the hero walked with the floating joystick, the camera following; cars driving in to be
-## washed, paying at the till, driving off; the cash piling up to be picked up; the pads that build the rest of the
-## town, and everyone who works and shops there. The rules (scripts/rules) play the game; this only draws it and plays its
-## sounds.
+## The town being played, whichever it is. Its land exported from the web game (scripts/export-godot-scene.cjs) with
+## its sun, sky and fog; the hero walked with the floating joystick, the camera following; the cash piling up to be
+## picked up; the pads that build the rest of the town, and everyone who works there. What only one town has (cars and
+## hoses, or fields and cows) is its TownView's. The rules (scripts/rules) play the game; this only draws it and plays
+## its sounds. When the hero sets off for another town, this scene ends and another begins with that town in it.
 
-const VIEW := "res://exported/roadside_start.json"
-const LOT := "res://exported/roadside_start.glb"
-## A building pops in (easeOutBack) over this long when it's built.
-const REVEAL_SECONDS := 0.45
+const SCENE := "res://scenes/town.tscn"
 ## The HUD's band at the top of the screen, kept clear of the hero (CSS px).
 const TOP_INSET := 56.0
 
@@ -20,7 +18,9 @@ const TOP_INSET := 56.0
 var state: GameState
 ## The save on the phone (user://save.json): read at start, written as the game goes.
 var saves: SaveStore
-var rules: RoadsideRules
+var rules: TownRules
+## What this town adds to the scene.
+var town: TownView
 var look: Look
 var rig: CameraRig
 var labels := WorldLabels.new()
@@ -35,23 +35,18 @@ var cash_view: CashView
 var hero: PersonView
 var sites: SitesView
 var goods: GoodsView
-var hoses: HosesView
-var visitors: VisitorsView
 var job_view: JobView
 ## What the shop's things look like on the hero, the staff and the lot.
 var dresser: Dresser
 ## Points to the tutorial's next step, or a pad the hero can afford, when it's off screen.
 var goal_arrow := EdgeArrow.new(UiTheme.SUN)
-## Each helper's drawing, and each car's: Helper -> PersonView; Car -> {"view": CarView, "serial": int}.
+## Each helper's drawing: Helper -> PersonView.
 var _helpers := {}
-var _cars := {}
 ## The 3D picture over the whole screen (the shop shows it in its window instead).
 var _picture := TextureRect.new()
-## What's built: pad id -> BuildingView; and the buildings still popping in: [{"node": Node3D, "age": float}].
-var _buildings := {}
+## The buildings still popping in: [{"node": Node3D, "age": float}].
 var _growing: Array[Dictionary] = []
 var _autopilot: Autopilot = null
-var _seen_models := {}
 var _stats_in := 5.0
 var _scripts_ms := 0.0
 var _frame_start := 0
@@ -61,7 +56,8 @@ var _frames := 0
 var _slowest := 0.0
 var _shot_dir := ""
 var _shots: Array[float] = []
-var _played := 0.0
+## Seconds played since the game was opened, in whichever towns.
+static var _played := 0.0
 var _was_on_board := false
 ## The 3D picture is drawn in here, smaller than the screen and smoothed, then stretched over the whole screen under
 ## the interface (which is drawn full size). Godot's own way of drawing 3D smaller (its resolution scale) leaked about
@@ -82,6 +78,17 @@ var _step_ms := 0.0
 var _welcome := {}
 ## Wall-clock ms the game was put away (0: it's in front).
 var _away_since := 0.0
+## What goes along to the next town: the save, the ads and the store (each is only ever started once), and whether the
+## game was playing itself.
+static var _carried := {}
+## The phone's ads and store, once started.
+var _ads: AdMob = null
+var _store: Purchases.Backend = null
+## Goes to the next town's scene (the tests put their own here).
+var go: Callable = func() -> void: get_tree().change_scene_to_file(SCENE)
+var _leaving := false
+## A test run's own view (`--eye=x,z,metres`), instead of the hero's.
+var _eye := Vector3.ZERO
 
 
 func _ready() -> void:
@@ -90,53 +97,52 @@ func _ready() -> void:
 	# The back button closes what's open before it leaves the game.
 	get_tree().quit_on_go_back = false
 	look = Look.new(view3d, sun)
-	var lot := (load(LOT) as PackedScene).instantiate()
-	# Buildings are placed by the game as they're built.
-	var baked := lot.find_child("building_bay1", true, false)
-	if baked != null:
-		baked.get_parent().remove_child(baked)
-		baked.free()
-	add_child(lot)
-	look.prepare(lot)
-	var view: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(VIEW))
-	look.light(view, world)
 
 	# Runs from the command line that play themselves (render checks, the phone test), and `-- --fresh`, play a new
 	# game and save nothing.
 	var args := OS.get_cmdline_user_args()
 	var test_run := args.has("--autopilot") or args.has("--phone-test") or args.has("--fresh")
-	saves = SaveStore.new(not test_run)
+	var travelled := _carried
+	_carried = {}
+	saves = travelled.saves if not travelled.is_empty() else SaveStore.new(not test_run)
+	if test_run and travelled.is_empty():
+		_start_with(args)
 	state = saves.state
 	# When it was last saved: taken now, before the rules start (starting can save).
 	var last_saved := state.saved_at
-	if test_run:
-		_start_with(args)
-	rules = RoadsideRules.new(state, false)
+	rules = Empire.open_town(state)
 	if test_run and args.has("--pretend-ads"):
 		rules.ads.backend = Ads.Pretend.new()
 	for arg in args:
-		if test_run and arg.begins_with("--hero="):
+		if test_run and arg.begins_with("--hero=") and travelled.is_empty():
 			var at := arg.trim_prefix("--hero=").split_floats(",")
 			rules.hero.position = Vector2(at[0], at[1])
+	ui.add_child(labels)
+	town = TownView.of(rules, look, labels, particles)
+	var land := (load(TownView.land(state.current_town) + ".glb") as PackedScene).instantiate() as Node3D
+	town.prepare_land(land)
+	add_child(land)
+	look.prepare(land)
+	var view: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(TownView.land(state.current_town) + ".json"))
+	look.light(view, world)
+	# (Between two towns there's nothing to draw for a moment: the sky's colour then, not black.)
+	RenderingServer.set_default_clear_color(Color(view.background))
+	add_child(town)
 	hero = PersonView.new("tycoon", look)
 	hero.see_through()
 	add_child(hero)
 	cash_view = CashView.new(rules.cash)
 	add_child(cash_view)
 	add_child(particles)
-	CarView.exhaust = func(at: Vector3, back: Vector3) -> void: particles.puff(at, back)
-	ui.add_child(labels)
 	pads_view = PadView.new(rules.pads, labels)
 	add_child(pads_view)
 	upgrade_spots = UpgradeSpots.new(rules.upgrades, labels)
 	add_child(upgrade_spots)
-	marks = Marks.new(labels, rules)
+	marks = Marks.new(labels, rules, town)
 	sites = SitesView.new(rules, labels)
-	goods = GoodsView.new(rules, labels)
-	hoses = HosesView.new(rules.layout)
-	visitors = VisitorsView.new(rules, look)
-	job_view = JobView.new(rules, labels, look)
-	for view_node: Node in [sites, goods, hoses, visitors, job_view]:
+	goods = GoodsView.new(town.items())
+	job_view = JobView.new(rules, labels, town)
+	for view_node: Node in [sites, goods, job_view]:
 		add_child(view_node)
 	ui.add_child(goal_arrow)
 	job_view.add_to(ui)
@@ -153,6 +159,9 @@ func _ready() -> void:
 		_pause_between()
 	hud.on_paused = _pause_between
 	hud.goals.claimed.connect(func(id: String, gems: int) -> void: rules.stats.event("goal_claimed", {"goal_id": id, "town": state.current_town, "gems": gems}))
+	hud.empire.on_travel = _travel
+	_ads = travelled.get("ads")
+	_store = travelled.get("store")
 	_open_store(args.has("--pretend-store") if test_run else Purchases.trial(OS.get_user_data_dir()))
 	if not test_run:
 		rules.purchases.changed.connect(_start_ads)
@@ -187,6 +196,10 @@ func _ready() -> void:
 		sounds.play("click")
 		hud.shop.offer_boost(kind)
 	hud.visible = not (test_run and args.has("--no-hud"))
+	for arg in args:
+		if test_run and arg.begins_with("--eye="):
+			var eye := arg.trim_prefix("--eye=").split_floats(",")
+			_eye = Vector3(eye[0], eye[1], eye[2])
 	add_child(sounds)
 
 	rig = CameraRig.new(camera)
@@ -196,31 +209,32 @@ func _ready() -> void:
 	rig.set_area(rules.camera_area)
 	rig.snap(rules.hero.position)
 	_session_start()
-	_note("save: %s%s; %d pads built, cash %s, %.0f s played" % [saves.status, "" if saves.enabled else " (not saving)", state.unlocked.size(), Economy.format_cash(state.cash), state.play_seconds])
+	note("save: %s%s; %d pads built, cash %s, %.0f s played" % [saves.status, "" if saves.enabled else " (not saving)", state.unlocked.size(), Economy.format_cash(state.cash), state.play_seconds])
 	# Offline earnings since the last save, banked straight away (and saved, so they're never paid twice).
 	_welcome = Offline.collect(state, last_saved, WallClock.now_ms())
 	if _welcome.cash > 0.0:
-		_note("away %s: the crew made %s" % [Offline.format_away(_welcome.seconds), Economy.format_cash(_welcome.cash)])
+		note("away %s: the crew made %s" % [Offline.format_away(_welcome.seconds), Economy.format_cash(_welcome.cash)])
 		_save("offline earnings")
 	probe.ask()
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	RenderingServer.viewport_set_measure_render_time(view3d.get_viewport_rid(), true)
-	look.adaptive.changed.connect(func() -> void: _note("picture: %s, %s" % [look.label("smoothing"), look.label("resolution")]))
+	look.adaptive.changed.connect(func() -> void: note("picture: %s, %s" % [look.label("smoothing"), look.label("resolution")]))
 	_warm_up()
 	# For render checks: `godot -- --autopilot` plays itself from the start.
-	if OS.get_cmdline_user_args().has("--autopilot"):
-		_autopilot = Autopilot.new(rules)
+	if args.has("--autopilot") or travelled.get("autopilot", false):
+		hud.set_autopilot(true)
 	# And `-- --phone-test` runs the phone test from the start.
-	if OS.get_cmdline_user_args().has("--phone-test"):
+	if args.has("--phone-test") and travelled.is_empty():
 		hud.set_autopilot(true)
 		_start_phone_test()
 	# And `-- --shots=dir:5,30,90` saves the screen at those seconds of play, then quits after the last.
-	for arg in OS.get_cmdline_user_args():
+	for arg in args:
 		if arg.begins_with("--shots="):
 			var spec := arg.trim_prefix("--shots=").split(":")
 			_shot_dir = spec[0]
 			for t in spec[1].split(","):
-				_shots.append(float(t))
+				if float(t) > _played:
+					_shots.append(float(t))
 
 
 func _notification(what: int) -> void:
@@ -234,19 +248,19 @@ func _notification(what: int) -> void:
 			_away_since = WallClock.now_ms()
 			_save("put away")
 		_session_mark("closed")
-		_note("put away")
+		note("put away")
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		_back()
 	if what == NOTIFICATION_APPLICATION_RESUMED:
 		_session_mark("running")
-		_note("back")
+		note("back")
 		if rules != null:
 			rules.purchases.look()
 		# A long time away counts as time away (the game stayed open in the background, so nothing else paid it).
 		if _away_since > 0.0 and WallClock.now_ms() - _away_since >= Data.tuning.offline.resumeAwaySeconds * 1000.0:
 			var earned := Offline.collect(state, _away_since, WallClock.now_ms())
 			if earned.cash > 0.0:
-				_note("away %s: the crew made %s" % [Offline.format_away(earned.seconds), Economy.format_cash(earned.cash)])
+				note("away %s: the crew made %s" % [Offline.format_away(earned.seconds), Economy.format_cash(earned.cash)])
 				_save("offline earnings")
 				hud.welcome_back(earned)
 		_away_since = 0.0
@@ -274,14 +288,14 @@ func _back() -> void:
 ## Purchases: Google Play's, or a pretend store (tests, and the trial version). None while the game can't be saved:
 ## what's bought would be lost.
 func _open_store(pretend: bool) -> void:
-	var store: Purchases.Backend = null
-	if pretend:
-		store = Purchases.Pretend.new()
-		_note("store: the pretend one, nothing's paid")
-	elif saves.enabled:
-		store = PlayBilling.open(get_tree(), _note)
-	if store != null:
-		rules.purchases.start(store, func() -> bool:
+	if _store == null:
+		if pretend:
+			_store = Purchases.Pretend.new()
+			note("store: the pretend one, nothing's paid")
+		elif saves.enabled:
+			_store = PlayBilling.open(get_tree(), note)
+	if _store != null:
+		rules.purchases.start(_store, func() -> bool:
 			_save("a purchase")
 			return saves.error == "")
 
@@ -290,23 +304,53 @@ func _open_store(pretend: bool) -> void:
 func _start_ads() -> void:
 	if rules.ads.backend is AdMob or rules.purchases.no_ads():
 		return
-	var ads := AdMob.start(get_tree(), ProjectSettings.get_setting("tycoon/ads/units", {}), _note)
-	if ads == null:
+	if _ads == null:
+		_ads = AdMob.start(get_tree(), ProjectSettings.get_setting("tycoon/ads/units", {}), note)
+	if _ads == null:
 		return
-	rules.ads.backend = ads
-	hud.on_privacy = ads.change_consent
-	hud.privacy_out = ads.can_change_consent
+	rules.ads.backend = _ads
+	hud.on_privacy = _ads.change_consent
+	hud.privacy_out = _ads.can_change_consent
+
+
+# --- The trip to another town --------------------------------------------------------------------------------------
+
+
+## Sets off for another town: behind the loading screen, the town being left is saved, the other's progress comes out
+## of the same save, and the scene starts again with it.
+func _travel(id: String) -> void:
+	if _leaving or id == state.current_town or not Empire.TOWNS.has(id):
+		return
+	_leaving = true
+	joystick.reset()
+	note("off to %s" % id)
+	_show_loading()
+	set_process(false)
+	# (Two frames, so the loading screen's on the screen before the work begins.)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	rules.purchases.stop()
+	Empire.switch_town(state, id)
+	_save("the trip")
+	# The next town reads what was saved, as if the game had been closed and opened there.
+	saves.state = SaveFormat.parse(SaveFormat.serialize(state)).state
+	_carried = {"saves": saves, "ads": _ads, "store": _store, "autopilot": _autopilot != null}
+	# This scene has nothing more to save.
+	saves = null
+	go.call()
 
 
 ## Saves now, noting it in the log (with how long it took, and anything that went wrong).
 func _save(why: String) -> void:
+	if saves == null:
+		return
 	if not saves.enabled:
 		saves.save_now()
 		return
 	if saves.save_now():
-		_note("saved (%s): %.1f ms" % [why, saves.last_ms])
+		note("saved (%s): %.1f ms" % [why, saves.last_ms])
 	else:
-		_note("SAVE FAILED (%s): %s" % [why, saves.error])
+		note("SAVE FAILED (%s): %s" % [why, saves.error])
 
 
 ## The first frames draw, once, everything the game will show later (each car model muddy and foamy, the helpers,
@@ -323,11 +367,7 @@ var _warm_pins: Array[WorldLabels.Pin] = []
 var _loading: ColorRect
 
 
-func _warm_up() -> void:
-	var models := []
-	for def in Data.cars:
-		models.append(def.model)
-	CarView.prepare(models)
+func _show_loading() -> void:
 	_loading = ColorRect.new()
 	_loading.color = Color(world.environment.background_color)
 	_loading.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -335,28 +375,16 @@ func _warm_up() -> void:
 	words.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_loading.add_child(words)
 	ui.add_child(_loading)
+
+
+func _warm_up() -> void:
+	_show_loading()
 	# Everything goes just in front of the camera, where it's surely drawn.
 	var ahead := camera.global_position - camera.global_basis.z * 9.0
 	_warm = Node3D.new()
 	_warm.position = ahead
 	add_child(_warm)
-	var x := -4.0
-	for def in Data.cars:
-		var car := CarView.new()
-		car.set_type(def, 0)
-		car.set_clean(def.dirt, 0.5)
-		car.position = Vector3(x, 0, 0)
-		x += 1.2
-		_warm.add_child(car)
-	# A helper with a tool, and a building with everything a building can have: toy paint, glass, a sign.
-	var person := PersonView.staff("washer", look)
-	person.holding = true
-	person.position = Vector3(0, 0, -2)
-	_warm.add_child(person)
-	person.show_at(Vector2(ahead.x, ahead.z), 0.0, 0.0)
-	var glass := BuildingView.make("garage", rules.layout)
-	glass.position = Vector3(0, -1, -4)
-	_warm.add_child(glass)
+	town.warm(_warm, ahead)
 	_warm.add_child(Plate.make("ABCDEFGHIKLMNRSTUWY 0123456789", 4.0, 0.5, Color.WHITE))
 	job_view.warm(_warm)
 	var stack := MultiMeshInstance3D.new()
@@ -412,13 +440,13 @@ func _warm_frame() -> void:
 	var fade := create_tween()
 	fade.tween_property(_loading, "modulate:a", 0.0, 0.25)
 	fade.tween_callback(_loading.queue_free)
-	sounds.music("roadside")
-	_note("ready")
+	sounds.music(town.track())
+	note("ready")
 	var engine := Time.get_ticks_msec() / 1000.0
 	var since := MemoryProbe.seconds_running()
 	print("playable %s after the tap (%.1f s of it since Godot started)" % ["%.1f s" % since if since >= 0.0 else "an unknown time", engine])
 	# The rest of the town's models are read in the background while the first pads are built.
-	BuildingView.read_ahead()
+	town.read_ahead()
 	dresser.read_ahead()
 	if not _welcome.is_empty() and _welcome.cash > 0.0:
 		hud.welcome_back(_welcome)
@@ -433,7 +461,7 @@ func _overview(stop: int) -> void:
 
 ## Notes for finding out what happened before a crash, in the game's log file (user://logs): what the phone is, what
 ## gets built and drawn, how fast it runs.
-func _note(text: String) -> void:
+static func note(text: String) -> void:
 	print("[%.1f s] %s" % [_played, text])
 
 
@@ -446,7 +474,7 @@ func _session_start() -> void:
 	crashed_before = FileAccess.get_file_as_string(SESSION).strip_edges() == "running"
 	_session_mark("running")
 	hud.crashed_before = crashed_before
-	_note("start: %s, %s, %s, screen %s, %.0f dpi%s" % [OS.get_name(), OS.get_model_name(), RenderingServer.get_video_adapter_name(), DisplayServer.screen_get_size(), DisplayServer.screen_get_dpi(), " (the last session crashed)" if crashed_before else ""])
+	note("start: %s, %s, %s, screen %s, %.0f dpi%s" % [OS.get_name(), OS.get_model_name(), RenderingServer.get_video_adapter_name(), DisplayServer.screen_get_size(), DisplayServer.screen_get_dpi(), " (the last session crashed)" if crashed_before else ""])
 
 
 func _exit_tree() -> void:
@@ -454,10 +482,6 @@ func _exit_tree() -> void:
 		_save("closing")
 	_session_mark("closed")
 	probe.finish()
-	# Functions of this game kept by other scripts are let go: at the end of the program the scripts are freed in any
-	# order, and one freed before a function of its own made Godot crash on closing.
-	CarView.exhaust = Callable()
-	Car.rules = null
 
 
 func _session_mark(state_text: String) -> void:
@@ -532,6 +556,9 @@ func _process(delta: float) -> void:
 	if _warm_left > 0:
 		_warm_frame()
 		return
+	if rules.travel_to != "":
+		_travel(rules.travel_to)
+		return
 	_frame_start = Time.get_ticks_usec()
 	# A long stall (the app was in the background) doesn't fast-forward the lot.
 	var dt := minf(delta, 0.1)
@@ -560,12 +587,12 @@ func _process(delta: float) -> void:
 	hero.show_at(h.position, dresser.facing if dresser.posing else h.heading, h.ground_speed, h.scrubbing, Vector2(h.lean_forward, h.lean_side))
 	dresser.update(dt)
 	_show_helpers()
-	visitors.update(dt)
+	_lap("people")
+	town.update(dt)
+	_lap("town")
 	_show_goods(dt)
 	job_view.update(dt, hero, rules.hero_carry.stack.size() * GoodsView.ITEM_HEIGHT * GoodsView.PILE_SCALE, camera, _view_scale(), hud.top_band())
-	_lap("people")
-	_show_cars(dt)
-	_lap("cars")
+	_lap("goods")
 	pads_view.update(dt)
 	upgrade_spots.update(dt)
 	_show_upgrades()
@@ -574,14 +601,13 @@ func _process(delta: float) -> void:
 	if particles.visible:
 		particles.step(dt)
 	_grow(dt)
-	for id: String in _buildings:
-		(_buildings[id] as BuildingView).update(dt, _busy(id))
 	sites.update()
-	hoses.update(rules.traffic.forecourt.pumps)
 	_lap("props")
 	marks.update(dt)
 	rig.set_area(rules.camera_area)
 	rig.update(dt, h.position)
+	if _eye != Vector3.ZERO:
+		rig.look_from(Vector2(_eye.x, _eye.y), _eye.z)
 	labels.place(camera, _view_scale())
 	hud.update(delta)
 	_lap("labels")
@@ -615,7 +641,7 @@ func _start_phone_test() -> void:
 		_test_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		layer.add_child(_test_label)
 	_test_label.visible = true
-	_note("phone test started: %s, %s" % [look.label("smoothing"), look.label("resolution")])
+	note("phone test started: %s, %s" % [look.label("smoothing"), look.label("resolution")])
 
 
 ## The part the switches were last set for.
@@ -633,15 +659,15 @@ func _run_phone_test(delta: float) -> void:
 	if not _told_readings and not _test.first().is_empty():
 		_told_readings = true
 		var raw: String = _test.first().raw
-		_note("phone test: the system says %s" % (raw if raw != "" else "nothing"))
+		note("phone test: the system says %s" % (raw if raw != "" else "nothing"))
 	if line != "":
-		_note(line)
+		note(line)
 	if _test.part != _test_part:
 		_test_part = _test.part
 		_apply_phone_test()
 	_test_label.text = _test.status()
 	if _test.finished():
-		_note("phone test done")
+		note("phone test done")
 		_test_shown = 20.0
 		_test = null
 
@@ -652,7 +678,7 @@ func _off(what: String) -> bool:
 
 
 func _apply_phone_test() -> void:
-	visitors.visible = not _off("people")
+	town.hide_for_test(_off("people"), _off("cars"))
 	for view: PersonView in [hero] + _helpers.values():
 		view.hold(_off("people"))
 		view.visible = not _off("people")
@@ -690,9 +716,9 @@ func _stats(delta: float) -> void:
 	var memory := probe.latest
 	probe.ask()
 	_guard_memory(memory)
-	_note("%.0f fps (slowest %.0f ms): scripts %.1f ms (rules %.1f ms of them), drawing %.1f ms + chip %.1f ms; %d draws (%s), %d cars, %d labels, %d sparks; memory: app %s MB, graphics %s MB (Godot's count %.0f MB), phone free %s MB; %s, %s" % [
+	note("%.0f fps (slowest %.0f ms): scripts %.1f ms (rules %.1f ms of them), drawing %.1f ms + chip %.1f ms; %d draws (%s), %s, %d labels, %d sparks; memory: app %s MB, graphics %s MB (Godot's count %.0f MB), phone free %s MB; %s, %s" % [
 		_frames / (BEAT - _stats_in), _slowest * 1000.0, _scripts_ms / n, _rules_ms / n, _cpu_ms / n, _gpu_ms / n,
-		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), _draws(), rules.pool.active.size(), labels.count(), particles.live(),
+		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), _draws(), town.about(), labels.count(), particles.live(),
 		MemoryProbe.mb(memory, "app"), MemoryProbe.mb(memory, "graphics"), Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, MemoryProbe.mb(memory, "free"),
 		look.label("smoothing").trim_prefix("Smoothing: "), look.label("resolution").trim_prefix("Resolution: ")])
 	_stats_in = BEAT
@@ -733,7 +759,7 @@ func _guard_memory(reading: Dictionary) -> void:
 		return
 	look.smoothing_leaks = true
 	look.apply("smoothing")
-	_note("memory grew %.0f MB in %.0f s: smoothing off" % [_memory_seen.back() - _memory_seen.front(), LEAK_BEATS * BEAT])
+	note("memory grew %.0f MB in %.0f s: smoothing off" % [_memory_seen.back() - _memory_seen.front(), LEAK_BEATS * BEAT])
 	_memory_seen.clear()
 
 
@@ -782,7 +808,7 @@ func _lap_end(delta: float) -> void:
 		for part in _sums:
 			avg.append("%s %.2f" % [part, _sums[part] / maxi(1, _counted)])
 		print("  draw calls %d, objects drawn %d, primitives %d" % [Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
-		print("at %.0f s: %.1f MB, %d objects, %d nodes, %d cars, built %s; ms a frame: %s" % [_played, OS.get_static_memory_usage() / 1048576.0, Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_NODE_COUNT), rules.pool.active.size(), state.unlocked.size(), ", ".join(avg)])
+		print("at %.0f s: %.1f MB, %d objects, %d nodes, %s, built %s; ms a frame: %s" % [_played, OS.get_static_memory_usage() / 1048576.0, Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_NODE_COUNT), town.about(), state.unlocked.size(), ", ".join(avg)])
 		_sums.clear()
 		_counted = 0
 
@@ -814,6 +840,7 @@ func _show_helpers() -> void:
 			view.visible = not _off("people")
 			_helpers[helper] = view
 		var scrubbing := (helper.working != null or helper.acting > 0.0) and helper.ground_speed < PersonView.STANDING
+		view.holding = helper.holding
 		view.show_at(helper.position, helper.heading, helper.ground_speed, scrubbing)
 		_show_bubble(helper)
 
@@ -838,32 +865,6 @@ func _show_bubble(helper: StaffSystem.Helper) -> void:
 	if says != "":
 		(pin.control as UiPill).say(says)
 		pin.at = Vector3(helper.position.x, 2.4, helper.position.y)
-
-
-func _show_cars(dt: float) -> void:
-	var seen := {}
-	for car: Car in rules.pool.active:
-		var entry: Dictionary = _cars.get(car, {})
-		if entry.is_empty():
-			var v := CarView.new()
-			add_child(v)
-			entry = {"view": v, "serial": -1}
-			_cars[car] = entry
-		var view: CarView = entry.view
-		if entry.serial != car.serial:
-			entry.serial = car.serial
-			if not _seen_models.has(car.def.model):
-				_seen_models[car.def.model] = true
-				_note("first %s" % car.def.model)
-			view.set_type(car.def, car.paint)
-		view.show_car(car, dt)
-		if _off("cars"):
-			view.visible = false
-		seen[car] = true
-	# Cars back in the pool aren't drawn.
-	for car in _cars:
-		if not seen.has(car):
-			(_cars[car].view as CarView).visible = false
 
 
 ## Seconds until the next story card may open.
@@ -952,26 +953,20 @@ func _show_upgrades() -> void:
 func _show_built() -> void:
 	while not rules.built_queue.is_empty():
 		var b: Dictionary = rules.built_queue.pop_front()
-		var node := BuildingView.make(b.id, rules.layout)
-		var layout := rules.layout
-		var at: Variant = layout.build_at.get(b.id, layout.pads.get(b.id))
-		if node == null or at == null:
-			continue
-		node.position = Vector3(at.x, 0, at.y)
-		_note("built %s" % b.id)
-		add_child(node)
-		_buildings[b.id] = node
-		if b.animate:
+		note("built %s" % b.id)
+		var node := town.build(b.id)
+		if node != null and b.animate:
 			node.scale = Vector3.ONE * 0.001
 			_growing.append({"node": node, "age": 0.0})
 
 
 func _grow(dt: float) -> void:
+	var whole := town.reveal_seconds()
 	for i in range(_growing.size() - 1, -1, -1):
 		var g: Dictionary = _growing[i]
-		g.age = minf(REVEAL_SECONDS, g.age + dt)
-		(g.node as Node3D).scale = Vector3.ONE * _ease_out_back(g.age / REVEAL_SECONDS)
-		if g.age >= REVEAL_SECONDS:
+		g.age = minf(whole, g.age + dt)
+		(g.node as Node3D).scale = Vector3.ONE * _ease_out_back(g.age / whole)
+		if g.age >= whole:
 			_growing.remove_at(i)
 
 
@@ -981,23 +976,13 @@ static func _ease_out_back(t: float) -> float:
 	return maxf(0.001, 1.0 + (c + 1.0) * u * u * u + c * u * u)
 
 
-## Whether a car's being worked on at a building whose parts move (the dryer's fan, the wax pads, the tunnel's brushes).
-func _busy(id: String) -> bool:
-	match id:
-		"tunnel":
-			return rules.traffic.tunnel_busy()
-		"dryer", "wax":
-			return rules.traffic.busy(id)
-	return false
-
-
 ## The supplies on the hero's back, and the runner's.
 func _show_goods(dt: float) -> void:
 	var carriers := [[rules.hero_carry, hero, rules.hero.ground_speed > PersonView.STANDING]]
 	for helper: StaffSystem.Helper in rules.staff.helpers:
 		if helper.carrier != null and _helpers.has(helper):
 			carriers.append([helper.carrier, _helpers[helper], helper.ground_speed > PersonView.STANDING])
-	goods.update(dt, carriers)
+	goods.update(dt, carriers, town.piles())
 
 
 ## Off screen, the tutorial's next step or a pad the hero can now afford gets an arrow at the screen's edge.
@@ -1010,9 +995,20 @@ func _show_goal(dt: float) -> void:
 	goal_arrow.point(dt, camera, _view_scale(), goal, hud.top_band())
 
 
-## Test runs can start further on: `--built=all` (or a comma-separated list of pads) has them built already, and
-## `--cash=5000` gives that much to spend, `--hero=x,z` stands the hero there, and `--no-hud` hides the interface.
+## Test runs can start further on: `--save=file.json` from a save (which isn't written to), `--town=willowbrook` in
+## another town, `--built=all` (or a comma-separated list of pads) with them built already, and `--cash=5000` with that
+## much to spend; `--hero=x,z` stands the hero there, `--eye=x,z,metres` looks at a place from that far off, and
+## `--no-hud` hides the interface.
 func _start_with(args: PackedStringArray) -> void:
+	for arg in args:
+		if arg.begins_with("--save="):
+			saves.state = SaveFormat.parse(FileAccess.get_file_as_string(arg.trim_prefix("--save="))).state
+			saves.state.saved_at = WallClock.now_ms()
+	state = saves.state
+	for arg in args:
+		if arg.begins_with("--town="):
+			Empire.switch_town(state, arg.trim_prefix("--town="))
+	Data.use_town(state.current_town)
 	for arg in args:
 		if arg.begins_with("--built="):
 			var ids := arg.trim_prefix("--built=")
@@ -1021,5 +1017,7 @@ func _start_with(args: PackedStringArray) -> void:
 					state.unlocked.append(pad.id)
 			for name in ["washed", "collected", "supplied", "upgraded", "fueled"]:
 				state.flags.append(name)
+			for name in ["served", "stocked", "packed", "bottled", "baked", "sent"]:
+				state.flags.append("%s:%s" % [name, state.current_town])
 		elif arg.begins_with("--cash="):
 			state.cash = arg.trim_prefix("--cash=").to_float()

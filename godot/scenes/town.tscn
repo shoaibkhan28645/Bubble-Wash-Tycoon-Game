@@ -1,9 +1,9 @@
 [gd_scene load_steps=2 format=3]
 
-[ext_resource type="Script" path="res://scripts/roadside.gd" id="1_roadside"]
+[ext_resource type="Script" path="res://scripts/town_scene.gd" id="1_town"]
 
-[node name="Roadside" type="Node3D"]
-script = ExtResource("1_roadside")
+[node name="Town" type="Node3D"]
+script = ExtResource("1_town")
 
 [node name="Camera3D" type="Camera3D" parent="."]
 current = true

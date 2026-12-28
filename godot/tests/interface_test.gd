@@ -1,7 +1,7 @@
 extends SceneTree
 ## Runs the real scene without a picture and checks the interface: every pop-up fits the screen held upright and
-## sideways, so does every tab of the shop, the back button closes what's open (and then leaves, saved), buying the truck shows the end card, and
-## nothing lays itself out for ever:
+## sideways, so does every tab of the shop, the back button closes what's open (and then leaves, saved), buying the truck
+## goes to Willowbrook and the map's Travel button back again with everything kept, and nothing lays itself out for ever:
 ##   godot --headless --script res://tests/interface_test.gd -- --fresh --built=register,washer,bay2,pump1,mart
 
 const WARM := 45
@@ -25,7 +25,7 @@ func _init() -> void:
 			var id := node.get_instance_id()
 			for change: Signal in [node.resized, node.minimum_size_changed]:
 				change.connect(func() -> void: _count(id)))
-	_game = (load("res://scenes/roadside.tscn") as PackedScene).instantiate()
+	_game = (load("res://scenes/town.tscn") as PackedScene).instantiate()
 	root.add_child(_game)
 	for size: Vector2i in [Vector2i(720, 1280), Vector2i(1280, 720), Vector2i(1080, 2400), Vector2i(2400, 1080), Vector2i(1200, 1600)]:
 		_steps.append(func() -> void: root.size = size)
@@ -71,9 +71,15 @@ func _init() -> void:
 		_press_back())
 	_steps.append(_open_two)
 	_steps.append(_check_back)
-	_steps.append(func() -> void: _game.rules._on_built("truck"))
+	_steps.append(_buy_truck)
+	_steps.append(_arrived.bind("willowbrook"))
+	_steps.append(_check_farm)
 	_steps.append(func() -> void: pass)
-	_steps.append(_check_end)
+	_steps.append(_check_farm_end)
+	_steps.append(_map_back)
+	_steps.append(_arrived.bind("roadside"))
+	_steps.append(_check_home)
+	_steps.append(func() -> void: pass)
 	_steps.append(_leave)
 
 
@@ -98,8 +104,9 @@ func _process(_dt: float) -> bool:
 		_game.rules.story.news.clear()
 		_hud().sheets.warm(false)
 	if _at < _steps.size():
-		_steps[_at].call()
-		_at += 1
+		# (A step that isn't done yet returns false: it's asked again next frame.)
+		if _steps[_at].call() != false:
+			_at += 1
 		return false
 	# The last step left the game: getting here means it didn't.
 	print("FAIL: the back button didn't leave the game")
@@ -353,11 +360,76 @@ func _check_back() -> void:
 	_hud()._starter.close()
 
 
-func _check_end() -> void:
-	_expect(_hud()._end.visible, "buying the truck shows the end card")
-	_expect(_game.state.has_flag("ended"), "buying the truck is remembered")
+## What the save held before the trip.
+var _before := {}
+var _wait := 0
+
+
+## Goes to the next town as the game does, in place of the whole scene.
+func _change() -> void:
+	root.remove_child(_game)
+	_game.free()
+	_game = (load("res://scenes/town.tscn") as PackedScene).instantiate()
+	root.add_child(_game)
+	_wait = 0
+
+
+func _buy_truck() -> void:
+	_game.go = _change
+	_game.rules._on_built("truck")
+	_before = {"gems": _game.state.gems, "cash": _game.state.cash, "unlocked": _game.state.unlocked.duplicate()}
+
+
+## Waits for the trip to be over and the next town to show (long enough for the few seconds the truck stands there).
+func _arrived(town: String) -> bool:
+	_wait += 1
+	if _wait > 600:
+		_expect(false, "the hero gets to %s" % town)
+		return true
+	if _game.saves == null or _game.state.current_town != town or _game._warm_left > 0:
+		return false
+	_game.rules.calendar_offer = false
+	_game.rules.starter_offer = []
+	_game.rules.story.news.clear()
+	return true
+
+
+func _check_farm() -> void:
+	var state: GameState = _game.state
+	_expect(_game.town is FarmView and _game.rules is FarmRules, "buying the truck goes to Willowbrook")
+	_expect(state.unlocked.has("stand") and state.towns.has("roadside"), "the farm starts with its stand, and Roadside is kept")
+	_expect(state.towns.get("roadside", {}).get("unlocked", []).size() >= _before.unlocked.size(), "Roadside keeps everything built there")
+	_expect(state.gems >= _before.gems, "the gems come along")
+	_expect(_game.sounds.track == "farm", "the farm's own music plays")
+	_game.go = _change
+	_game.rules.content_ended = true
+	state.gems += 7
+	_before.gems = state.gems
+
+
+func _check_farm_end() -> void:
+	_expect(_hud()._end.visible, "the farm's road shows the end card")
 	_press_back()
 	_expect(not _hud()._end.visible, "back closes the end card")
+
+
+func _map_back() -> void:
+	_hud().empire.open()
+	var go: Button = null
+	for b: Button in _hud().empire.find_children("*", "Button", true, false):
+		if b.text == Words.t("mapTravel"):
+			go = b
+	_expect(go != null, "the map offers to travel")
+	if go != null:
+		go.pressed.emit()
+
+
+func _check_home() -> void:
+	var state: GameState = _game.state
+	_expect(_game.town is RoadsideView and _game.rules is RoadsideRules, "the map's Travel button goes back to Roadside")
+	_expect(state.unlocked.has("mart") and state.towns.has("willowbrook"), "both towns are kept")
+	_expect(state.gems >= _before.gems, "the gems come back too")
+	_expect(state.current_town == "roadside" and not state.towns.has("roadside"), "Roadside is the town he's in")
 
 
 func _leave() -> void:

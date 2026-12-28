@@ -24,7 +24,7 @@ func _init() -> void:
 			UiTheme.pretend_edges = Vector4(e[0], e[1], e[2], e[3])
 		elif arg.begins_with("--only="):
 			_only = arg.trim_prefix("--only=").split(",")
-	_game = (load("res://scenes/roadside.tscn") as PackedScene).instantiate()
+	_game = (load("res://scenes/town.tscn") as PackedScene).instantiate()
 	root.add_child(_game)
 	_names = _panels().keys()
 	if not _only.is_empty():

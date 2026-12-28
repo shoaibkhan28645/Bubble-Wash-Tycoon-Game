@@ -114,6 +114,15 @@ func start(backend: Backend, save: Callable) -> void:
 	_backend.look()
 
 
+## Leaves the store to the next town's game: anything it says from now until that one has started is told to nobody, so
+## it's never marked as handed out, and is asked for again there.
+func stop() -> void:
+	_backend.heard = func(_bought: Array, _all: bool) -> void: pass
+	_backend.ended = func(_why: String) -> void: pass
+	_backend.priced = func() -> void: pass
+	_backend = Backend.new()
+
+
 ## Whether this is the trial version (its package name ends in ".trial"), by where Android keeps its files:
 ## /data/user/0/<package name>/files. Only that one has the pretend store, so the real one can't give packs away.
 static func trial(folder: String) -> bool:

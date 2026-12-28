@@ -19,6 +19,10 @@ var _squeak_in := 0.0
 var _spray_in := 0.3
 
 
+## The music playing (a track of data/audio.json).
+var track := ""
+
+
 func _ready() -> void:
 	# Every sound read in now: reading one the first time it plays would stall that frame.
 	for name in _def.sounds:
@@ -32,7 +36,8 @@ func _ready() -> void:
 	add_child(_music)
 
 
-func music(track: String) -> void:
+func music(its_track: String) -> void:
+	track = its_track
 	var t: Dictionary = _def.tracks.get(track, {})
 	if t.is_empty():
 		return

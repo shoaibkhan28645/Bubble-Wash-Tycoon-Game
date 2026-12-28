@@ -136,10 +136,11 @@ class Bubble:
 
 
 var _labels: WorldLabels
-var _rules: RoadsideRules
+var _rules: TownRules
+var _town: TownView
 ## Each station's ring: Station -> {"ring": Ring, "pin": Pin}.
 var _rings := {}
-## Each waiting car's bubble: Car -> {"bubble": Bubble, "pin": Pin}.
+## Each waiting customer's bubble: Car -> {"bubble": Bubble, "pin": Pin}.
 var _bubbles := {}
 var _hand: TextureRect
 var _hand_pin: WorldLabels.Pin
@@ -155,9 +156,10 @@ var _board_text: Label
 var _floaters: Array[Dictionary] = []
 
 
-func _init(labels: WorldLabels, rules: RoadsideRules) -> void:
+func _init(labels: WorldLabels, rules: TownRules, town: TownView) -> void:
 	_labels = labels
 	_rules = rules
+	_town = town
 	_hand = Icons.rect("down", 44)
 	_hand_pin = _labels.add(_hand, Vector3.ZERO)
 	_words_box = PanelContainer.new()
@@ -243,7 +245,7 @@ func _update_floaters(dt: float) -> void:
 
 
 func _update_rings(dt: float) -> void:
-	for s: Station in _rules.traffic.all():
+	for s: Station in _town.rings():
 		var entry: Dictionary = _rings.get(s, {})
 		if entry.is_empty():
 			var ring := Ring.new()
@@ -271,28 +273,24 @@ static func _ring_spot(s: Station) -> Vector3:
 func _update_bubbles(dt: float) -> void:
 	var now := {}
 	var rules: Dictionary = Data.tuning.customers
-	for m: Dictionary in _rules.traffic.moods:
-		var car: Car = m.car
-		var entry: Dictionary = _bubbles.get(car, {})
+	for m: Dictionary in _town.moods():
+		var entry: Dictionary = _bubbles.get(m.who, {})
 		if entry.is_empty():
 			var b := Bubble.new()
 			entry = {"bubble": b, "pin": _labels.add(b, Vector3.ZERO)}
-			_bubbles[car] = entry
-		var left := car.patience / car.patience_max
+			_bubbles[m.who] = entry
 		var bubble: Bubble = entry.bubble
-		bubble.left = left
-		bubble.mood = "happy" if left > rules.moodHappy else ("waiting" if left > rules.moodGrumpy else "grumpy")
-		bubble.vip = car.vip
-		var p := car.position
-		var x: float = p.x + car.def.size[0] / 2.0 + 0.9 if m.beside else p.x
+		bubble.left = m.left
+		bubble.mood = "happy" if m.left > rules.moodHappy else ("waiting" if m.left > rules.moodGrumpy else "grumpy")
+		bubble.vip = m.vip
 		var pin: WorldLabels.Pin = entry.pin
-		pin.at = Vector3(x, BUBBLE_HEIGHT, p.y)
+		pin.at = m.at
 		pin.shown = true
 		bubble.tick(dt)
-		now[car] = true
-	for car in _bubbles:
-		if not now.has(car):
-			(_bubbles[car].pin as WorldLabels.Pin).shown = false
+		now[m.who] = true
+	for who in _bubbles:
+		if not now.has(who):
+			(_bubbles[who].pin as WorldLabels.Pin).shown = false
 
 
 func _update_guide() -> void:

@@ -17,7 +17,7 @@ const BLEND := 0.15
 ## Where a tool sits on the right arm's bone: at the end of the arm, a little in front.
 const HAND := Vector3(0, -0.21, 0.03)
 ## What each worker holds while working, by the pad that hires them (src/systems/staff.ts TOOLS).
-const STAFF_TOOLS := {"washer": "sponge", "dryerStaff": "towel", "garage": "polisher", "attendant": "nozzle", "manager": "clipboard"}
+const STAFF_TOOLS := {"washer": "sponge", "dryerStaff": "towel", "garage": "polisher", "attendant": "nozzle", "manager": "clipboard", "farmhand": "can"}
 const TOOLS := {
 	"sponge": [{"box": Vector3(0.13, 0.07, 0.09), "color": "#ffd24a"}],
 	"towel": [{"box": Vector3(0.16, 0.03, 0.12), "color": "#7ee0c3"}],
@@ -36,6 +36,11 @@ const TOOLS := {
 	"bag": [
 		{"box": Vector3(0.2, 0.24, 0.12), "color": "#d9a866", "at": Vector3(0, -0.06, 0)},
 		{"box": Vector3(0.16, 0.04, 0.02), "color": "#ff5fa8", "at": Vector3(0, -0.02, 0.065)}],
+	# A green watering can.
+	"can": [
+		{"disc": [0.095, 0.16, 12], "color": "#4fb06a", "at": Vector3(0, -0.11, 0)},
+		{"disc": [0.017, 0.2, 6], "color": "#4fb06a", "at": Vector3(0, -0.08, 0.13), "turn": Vector3(PI / 3, 0, 0)},
+		{"box": Vector3(0.025, 0.08, 0.09), "color": "#3b8a52", "at": Vector3(0, -0.01, 0)}],
 	# A red soda can.
 	"soda": [
 		{"disc": [0.035, 0.1, 10], "color": "#e8423f", "at": Vector3(0, -0.02, 0)},

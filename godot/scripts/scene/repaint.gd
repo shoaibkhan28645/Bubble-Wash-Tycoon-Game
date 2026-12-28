@@ -19,7 +19,8 @@ static func painted(mesh: ArrayMesh, family_of: Callable, bases: Array, paints: 
 			continue
 		var shade: float = _light(c.srgb_to_linear()) / lights[family]
 		var paint: Color = to[family]
-		colours[i] = Color(minf(1.0, paint.r * shade), minf(1.0, paint.g * shade), minf(1.0, paint.b * shade)).linear_to_srgb()
+		# (The alpha is kept: the farm vehicles keep a joint's number there.)
+		colours[i] = Color(minf(1.0, paint.r * shade), minf(1.0, paint.g * shade), minf(1.0, paint.b * shade), c.a).linear_to_srgb()
 	arrays[Mesh.ARRAY_COLOR] = colours
 	var out := ArrayMesh.new()
 	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, mesh.surface_get_format(0) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)

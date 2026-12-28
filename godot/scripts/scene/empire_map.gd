@@ -4,6 +4,11 @@ extends Sheet
 ## the one he's in, the ones he owns (with what they earn), the next one, and the rest still locked.
 
 const WIDE := 300.0
+## Room for a town's Travel button.
+const GO_WIDE := 74.0
+
+## Takes the hero to a town (its id).
+var on_travel: Callable = func(_id: String) -> void: pass
 
 var _state: GameState
 var _summary: Label
@@ -98,13 +103,22 @@ func _row(entry: Dictionary) -> Control:
 			says = Words.t("mapSoon")
 		_:
 			says = Words.t("mapLocked", {"town": Empire.previous_stop(stop).get("name", "")})
-	var wide := WIDE - 18.0 - 46.0 - 10.0 - 6.0
+	var can_go := status in ["owned", "open"]
+	var wide := WIDE - 18.0 - 46.0 - 10.0 - 6.0 - (GO_WIDE + 10.0 if can_go else 0.0)
 	for line: Array in [[Words.t("mapChapter", {"n": stop.chapter, "name": stop.name}), 16, UiTheme.NAVY, true], [stop.teaser, 12.5, UiTheme.SOFT, false], [says, 12.5, Color("#12858b"), false]]:
 		var l := UiTheme.label(str(line[0]).replace("/", "/\u2060"), line[1], line[2], line[3])
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.custom_minimum_size.x = wide * px
 		column.add_child(l)
+	if can_go:
+		var go := Sheet.button(Words.t("mapTravel"), UiTheme.SKY, 14.0)
+		go.custom_minimum_size.x = GO_WIDE * px
+		go.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		go.pressed.connect(func() -> void:
+			close()
+			on_travel.call(stop.id))
+		row.add_child(go)
 	if shut:
 		card.modulate.a = 0.75
 	return card

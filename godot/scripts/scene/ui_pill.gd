@@ -28,8 +28,9 @@ func words() -> String:
 	return _words.text
 
 
-## Another colour, and rim.
-func paint(fill: Color, rim := UiTheme.INK) -> void:
+## Another colour, rim, and colour of its words.
+func paint(fill: Color, rim := UiTheme.INK, ink := UiTheme.NAVY) -> void:
+	_words.add_theme_color_override("font_color", ink)
 	_box.bg_color = fill
 	_box.border_color = rim
 	_box.shadow_color = rim

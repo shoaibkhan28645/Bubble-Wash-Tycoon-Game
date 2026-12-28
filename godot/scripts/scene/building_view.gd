@@ -106,6 +106,14 @@ static func read_ahead() -> void:
 			ResourceLoader.load_threaded_request(PATH % file)
 
 
+## Lets the models read go (the hero left for another town).
+static func forget() -> void:
+	_scenes.clear()
+	if _props != null:
+		_props.free()
+		_props = null
+
+
 ## Which side of the island (-1 towards the far side, +1 towards the road) a pump's lane runs.
 static func lane_side(layout: TownLayout, pump: String) -> int:
 	var island: Variant = layout.build_at.get(pump)

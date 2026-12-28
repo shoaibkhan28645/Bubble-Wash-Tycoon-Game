@@ -110,6 +110,13 @@ func update(dt: float, focus: Vector2) -> void:
 	_apply()
 
 
+## A look at a place from `metres` away (test runs), at the usual angle.
+func look_from(at: Vector2, metres: float) -> void:
+	_camera.position = Vector3(at.x, 0, at.y) + _view_dir * metres
+	_camera.far = metres * 3.0 + 50.0
+	_camera.look_at(Vector3(at.x, 0, at.y), Vector3.UP)
+
+
 ## The hero in the middle, unless that would show past the built area's edge (an area smaller than the screen is
 ## centred).
 func _aim(focus: Vector2) -> void:

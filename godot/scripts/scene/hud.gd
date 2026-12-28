@@ -374,18 +374,18 @@ func set_autopilot(on: bool) -> void:
 	on_autopilot.call(on)
 
 
-## The truck to the next town is bought, and that town isn't open yet: that's all there is for now (the lot keeps
-## running).
+## The land for the next town is bought, and that town isn't open yet: that's all there is for now (everything he owns
+## keeps running). In this version that's Starlight, after Willowbrook.
 func end_card() -> void:
 	_end.open()
 
 
 func _build_end() -> void:
-	_end = Sheet.new("You finished your first town!", "", 280)
+	_end = Sheet.new(Words.t("endTitleWillowbrook"), "", 280)
 	var trophy := Icons.rect("trophy", 76)
 	trophy.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_end.body.add_child(trophy)
-	_end.body.add_child(Sheet.text("Next stop: Willowbrook, a farming village. It opens soon! Your businesses here keep earning while you wait.", 14, UiTheme.SOFT, 280))
+	_end.body.add_child(Sheet.text(Words.t("endBodyWillowbrook"), 14, UiTheme.SOFT, 280))
 	_end.on_back = func() -> void:
 		_end.close()
 		on_paused.call()
