@@ -1,7 +1,7 @@
-// Exports the Android game, then runs what was packed (without a picture, the whole town built, the autopilot playing)
+// Exports the Android game, then runs what was packed (without a picture, each town whole built, the autopilot playing)
 // and fails if anything it needs was left out: a file Godot finds in its own cache here can be missing from the APK.
 //   GODOT=<binary> node scripts/godot-apk.mjs [name.apk]   (signing: GODOT_ANDROID_KEYSTORE_RELEASE_PATH, _USER, _PASSWORD)
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -31,11 +31,24 @@ if (made.code !== 0 || bad(made.text).length > 0) {
 }
 const dir = mkdtempSync(join(tmpdir(), 'apk-'));
 run('unzip', ['-q', apk, 'assets/*', '-d', dir], '.', 60);
-const played = run(GODOT, ['--headless', '--fixed-fps', '10', '--quit-after', '900', '--path', join(dir, 'assets'), '--', '--fresh', '--built=all', '--autopilot'], '.', 90);
+// Each town at the same time, 90 s of the game.
+const TOWNS = { roadside: 24, willowbrook: 28 };
+const play = (town, pads) =>
+  new Promise((done) => {
+    const args = ['--headless', '--fixed-fps', '10', '--quit-after', '900', '--path', join(dir, 'assets'), '--', '--fresh', `--town=${town}`, '--built=all', '--autopilot'];
+    const game = spawn(GODOT, args, { timeout: 120_000 });
+    let text = '';
+    for (const stream of [game.stdout, game.stderr]) stream.on('data', (d) => (text += d));
+    game.on('close', () => {
+      const missing = bad(text);
+      const whole = missing.length === 0 && new RegExp(`${pads} pads built`).test(text);
+      done(whole ? null : `${town}:\n${missing.slice(0, 12).join('\n') || text.slice(-1500)}`);
+    });
+  });
+const failed = (await Promise.all(Object.entries(TOWNS).map(([town, pads]) => play(town, pads)))).filter(Boolean);
 rmSync(dir, { recursive: true, force: true });
-const missing = bad(played.text);
-if (missing.length > 0 || !/24 pads built/.test(played.text)) {
-  console.error(`FAIL: the packed game doesn't run cleanly:\n${missing.slice(0, 12).join('\n') || played.text.slice(-1500)}`);
+if (failed.length > 0) {
+  console.error(`FAIL: the packed game doesn't run cleanly:\n${failed.join('\n')}`);
   process.exit(1);
 }
-console.log(`PASS: ${apk} (${(statSync(apk).size / 1e6).toFixed(1)} MB), played 90 s with nothing missing`);
+console.log(`PASS: ${apk} (${(statSync(apk).size / 1e6).toFixed(1)} MB), played 90 s of each town with nothing missing`);
