@@ -11,7 +11,7 @@ const { join } = require('node:path');
 
 const url = process.argv[2] || 'http://localhost:5190/';
 const out = join(__dirname, '..', 'godot', 'exported');
-const TOWNS = ['roadside'];
+const TOWNS = ['roadside', 'willowbrook'];
 
 (async () => {
   const browser = await chromium.launch();
@@ -52,6 +52,8 @@ const TOWNS = ['roadside'];
         for (let part = o, i = 0; (part = part.children.find((c) => c.isGroup)); i++) part.name = `segment_${i}`;
       },
       blower: (o) => (o.children[1].name = 'wheel'),
+      scarecrow: (o) => (o.children[0].name = 'sway'),
+      beehives: (o) => o.children.slice(1).forEach((bee, i) => (bee.name = `bee_${i}`)),
     };
     for (const decor of SHOP.decor) {
       pictures[decor.id] = thumbnails.of({ decor: decor.id, ...(decor.to ? { to: decor.to } : {}) });

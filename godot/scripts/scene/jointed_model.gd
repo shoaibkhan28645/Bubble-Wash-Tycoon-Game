@@ -24,6 +24,8 @@ var _parents: PackedInt32Array
 var _rows := PackedVector4Array()
 var _now: Array[Transform3D] = []
 var _material := ShaderMaterial.new()
+var _shadow: MeshInstance3D = null
+var _shadow_up := 0.0
 
 
 ## `shadow`: "round" (people and animals), "box" (vehicles) or "".
@@ -46,9 +48,12 @@ func _init(model: String, shadow := "") -> void:
 	# (The mesh itself is written about each joint's middle: this is where it's really drawn.)
 	custom_aabb = box.grow(0.6)
 	if shadow == "round":
-		add_child(BlobShadow.make(box.size.x * 1.2, box.size.z * 1.15))
+		_shadow = BlobShadow.make(box.size.x * 1.2, box.size.z * 1.15)
 	elif shadow == "box":
-		add_child(BlobShadow.make(box.size.x + box.size.y * 0.35, box.size.z + box.size.y * 0.2, true))
+		_shadow = BlobShadow.make(box.size.x + box.size.y * 0.35, box.size.z + box.size.y * 0.2, true)
+	if _shadow != null:
+		_shadow_up = _shadow.position.y
+		add_child(_shadow)
 	pose()
 
 
@@ -71,6 +76,12 @@ func pose() -> void:
 		_rows[i * 3 + 1] = Vector4(b.x.y, b.y.y, b.z.y, o.y)
 		_rows[i * 3 + 2] = Vector4(b.x.z, b.y.z, b.z.z, o.z)
 	_material.set_shader_parameter("joints", _rows)
+
+
+## Keeps its shadow flat on the ground when the model's been tipped, dropped or lifted (a cow lying down); it still
+## turns the way the model faces, `heading`.
+func shadow_flat(heading: float) -> void:
+	_shadow.transform = transform.affine_inverse() * Transform3D(Basis(Vector3.UP, heading), Vector3(position.x, _shadow_up, position.z))
 
 
 ## Where a joint is now, in the model.

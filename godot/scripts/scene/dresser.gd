@@ -278,12 +278,22 @@ func _put_up(defs: Array) -> void:
 		for m: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
 			m.material_override = Kit.toy
 		add_child(node)
-		var segments := []
-		for i in 5:
-			var segment := node.find_child("segment_%d" % i, true, false)
-			if segment != null:
-				segments.append(segment)
-		_decor[def.id] = {"node": node, "def": def, "t": 0.0, "next": 0.0, "segments": segments, "wheel": node.find_child("wheel", true, false)}
+		_decor[def.id] = {
+			"node": node, "def": def, "t": 0.0, "next": 0.0,
+			"segments": _numbered(node, "segment_%d"), "wheel": node.find_child("wheel", true, false),
+			"sway": node.find_child("sway", true, false), "bees": _numbered(node, "bee_%d"),
+		}
+
+
+## A decoration's moving parts that go by number, from 0.
+static func _numbered(node: Node3D, named: String) -> Array:
+	var found := []
+	while true:
+		var part := node.find_child(named % found.size(), true, false)
+		if part == null:
+			break
+		found.append(part)
+	return found
 
 
 ## The ball round a decoration (a string of flags: a stretch of it near its first pole; one put away: its spot).
@@ -299,7 +309,16 @@ func _ball(def: Dictionary) -> Dictionary:
 	return {"centre": box.get_center(), "radius": box.size.length() / 2.0}
 
 
-## The Tube Dancer dances, the Bubble Blower blows bubbles, the Golden Car glints (when they're on screen).
+## What glints: how often, how many sparkles, how fast and how spread, and where from (anywhere this far either side).
+const GLINTS := {
+	"goldcar": {"every": 1.6, "count": 2, "speed": 1.2, "spread": 0.6, "up": 1.6, "side": 1.0},
+	"goldcow": {"every": 1.8, "count": 2, "speed": 1.1, "spread": 0.5, "up": 1.7, "side": 0.6},
+	"trophy": {"every": 2.2, "count": 2, "speed": 1.0, "spread": 0.3, "up": 1.4, "side": 0.0},
+}
+
+
+## The Tube Dancer dances, the Bubble Blower blows bubbles, the scarecrow sways, the bees buzz round their hives, and
+## what's gold glints (when they're on screen).
 func _move_decor(dt: float) -> void:
 	for id: String in _decor:
 		var d: Dictionary = _decor[id]
@@ -313,11 +332,18 @@ func _move_decor(dt: float) -> void:
 			(d.segments[i] as Node3D).rotation.x = sin(d.t * 3.7 + i * 1.3) * (0.06 + i * 0.03)
 		if d.wheel != null:
 			(d.wheel as Node3D).rotation.z += dt * 2.4
+		if d.sway != null:
+			(d.sway as Node3D).rotation.z = sin(d.t * 1.3) * 0.035
+		for i in d.bees.size():
+			var a: float = d.t * (1.4 + i * 0.2) + i * 1.7
+			(d.bees[i] as Node3D).position = Vector3(((i % 3) - 1) * 0.8 + cos(a) * 0.55, 1.0 + sin(a * 2.3) * 0.25, sin(a) * 0.45)
+			(d.bees[i] as Node3D).rotation.y = -a
 		if d.t < d.next or not _particles.visible:
 			continue
 		if id == "blower":
 			d.next = d.t + 0.35
 			_particles.burst("bubble", (d.wheel as Node3D).global_position, 2, 1.3, 0.3)
-		elif id == "goldcar":
-			d.next = d.t + 1.6
-			_particles.burst("sparkle", node.to_global(Vector3(randf() * 2.0 - 1.0, 1.6, 0)), 2, 1.2, 0.6)
+		elif GLINTS.has(id):
+			var glint: Dictionary = GLINTS[id]
+			d.next = d.t + glint.every
+			_particles.burst("sparkle", node.to_global(Vector3(randf_range(-glint.side, glint.side), glint.up, 0)), glint.count, glint.speed, glint.spread)

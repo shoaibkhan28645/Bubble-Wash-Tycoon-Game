@@ -4,7 +4,7 @@
 //   npm run godot:golden
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CARS, JOBS, STAGES, TUNING, UPGRADES, type Point } from '../src/core/config';
+import { CARS, JOBS, STAGES, TUNING, UPGRADES, fixedSolids, type Point } from '../src/core/config';
 import { readFileSync } from 'node:fs';
 import { addProgress, carOfDay, claimable, claimCalendar, claimMission, daysToGift, pickMissions, rollDay, type MissionKind, type MissionTown } from '../src/systems/daily';
 import * as wardrobe from '../src/systems/wardrobe';
@@ -56,6 +56,7 @@ import { Deliveries } from '../src/systems/deliveries';
 import { WalkUps } from '../src/systems/walkups';
 import { FarmTraffic, type LegPlan } from '../src/systems/farmTraffic';
 import { aroundCar, carIn } from '../src/systems/roadRules';
+import { NavGrid } from '../src/systems/nav';
 
 type Case = { args: unknown[]; expect: unknown };
 const out: Record<string, Case[]> = {};
@@ -891,6 +892,46 @@ const seeded = (start: number, n = 1000): number[] => {
       if (step % 30 === 0) seen.push([traffic.drivers.map((d) => (d.visible ? [d.position.x, d.position.z, Math.sin(d.facing), Math.cos(d.facing), d.speed, d.signal] : [])), traffic.clear(drivers.pickup!, layout.machines.pickupBack)]);
     }
     add('farm_traffic', [drives, layout.narrows, people], seen);
+  }
+}
+
+// Where people can walk, cell by cell, and the way out from awkward places (behind a counter, where the ground may lie
+// right on the edge of what's blocked): both towns, for helpers and for the hero.
+{
+  const stand = { x: -2.27, z: -14.35 };
+  const grounds = [
+    {
+      layout: WILLOWBROOK.layout,
+      // The farm as the hero finds it: the stand's counter, shelf and sign, the well.
+      props: [[-3.6, -0.4, -13.9, -13.3], [-3.5, -0.5, -15.3, -14.8], [-4.55, -3.85, -13.5, -13.1], [-2.75, -0.85, -6.35, -4.45]],
+      trips: [[stand, { x: -2.8, z: -12.2 }], [stand, { x: -9.6, z: -12.4 }], [{ x: -1.8, z: -5.4 }, stand], [{ x: 9.5, z: -11 }, { x: 4.4, z: -3.6 }]],
+    },
+    { layout: ROADSIDE.layout, props: [], trips: [[{ x: 0, z: 0 }, { x: 8, z: 12 }], [{ x: -7, z: 3 }, { x: 11, z: -9 }]] },
+  ] as { layout: typeof WILLOWBROOK.layout; props: number[][]; trips: [Point, Point][] }[];
+  for (const { layout, props, trips } of grounds) {
+    const solids = [...props.map(([minX, maxX, minZ, maxZ]) => ({ minX: minX!, maxX: maxX!, minZ: minZ!, maxZ: maxZ! })), ...fixedSolids(layout)];
+    for (const bounds of [layout.walk, { minX: -16.3, maxX: 6, minZ: -16.5, maxZ: -2 }]) {
+      for (const radius of [0.3, 0.35, 0.45]) {
+        const nav = new NavGrid(bounds, solids, radius);
+        const rows: string[] = [];
+        for (let z = bounds.minZ + 0.25; z < bounds.maxZ; z += 0.5) {
+          let row = '';
+          for (let x = bounds.minX + 0.25; x < bounds.maxX; x += 0.5) row += nav.isFree({ x, z }) ? '.' : '#';
+          rows.push(row);
+        }
+        add('walkable_cells', [bounds, solids, radius], rows);
+        // (Two ways round may be as short as each other: the length is what must agree.)
+        for (const [from, to] of trips) {
+          let length = 0;
+          let at = from;
+          for (const p of nav.findPath(from, to)) {
+            length += Math.hypot(p.x - at.x, p.z - at.z);
+            at = p;
+          }
+          add('way_length', [bounds, solids, radius, from, to], length);
+        }
+      }
+    }
   }
 }
 

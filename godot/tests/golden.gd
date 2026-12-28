@@ -9,6 +9,8 @@ const FILE := "res://tests/golden/golden.json"
 const ON_THE_GROUND := ["around_car", "farm_stores", "drive_seconds", "smooth_route_marked", "guide_target", "help_target", "job_board"]
 ## And these walk there in thousands of small steps, each rounded: to a millimetre or so.
 const WALKED := ["strollers", "walkups", "farm_traffic"]
+## Godot's own search may pick another of the equally short ways over the grid, which straightens a little differently.
+const ROUTES := ["way_length"]
 
 var failures: Array[String] = []
 var checked := 0
@@ -28,7 +30,7 @@ func run() -> void:
 		for c in golden[name]:
 			checked += 1
 			var got: Variant = check.call(c.args)
-			var tolerance := 1e-5 if ON_THE_GROUND.has(name) else 1e-3 if WALKED.has(name) else 1e-9
+			var tolerance := 1e-5 if ON_THE_GROUND.has(name) else 1e-3 if WALKED.has(name) else 0.15 if ROUTES.has(name) else 1e-9
 			if not _same(got, c.expect, tolerance):
 				failures.append("%s%s: %s" % [name, _short(c.args), _first_difference(got, c.expect, tolerance)])
 
@@ -656,6 +658,37 @@ func _walkups(a: Array) -> Variant:
 			seen.append([busy, walkups.counters.map(func(c: WalkUps.Counter) -> Array: return [c.line.size(), c.coming]), walkups.visitors.map(func(v: WalkUps.Visitor) -> Array: return [v.at.x, v.at.y, v.state, v.patience, v.progress]), log.duplicate()])
 			log.clear()
 	return seen
+
+
+func _nav(a: Array) -> NavGrid:
+	var solid: Array[Rect2] = []
+	for r: Dictionary in a[1]:
+		solid.append(Geo.rect(r.minX, r.maxX, r.minZ, r.maxZ))
+	return NavGrid.new(Geo.rect(a[0].minX, a[0].maxX, a[0].minZ, a[0].maxZ), solid, a[2])
+
+
+func _walkable_cells(a: Array) -> Variant:
+	var nav := _nav(a)
+	var rows := []
+	var z: float = a[0].minZ + 0.25
+	while z < a[0].maxZ:
+		var row := ""
+		var x: float = a[0].minX + 0.25
+		while x < a[0].maxX:
+			row += "." if nav.is_free(Vector2(x, z)) else "#"
+			x += 0.5
+		rows.append(row)
+		z += 0.5
+	return rows
+
+
+func _way_length(a: Array) -> Variant:
+	var at := Vector2(a[3].x, a[3].z)
+	var length := 0.0
+	for p in _nav(a).find_path(at, Vector2(a[4].x, a[4].z)):
+		length += at.distance_to(p)
+		at = p
+	return length
 
 
 func _drive_seconds(a: Array) -> Variant:

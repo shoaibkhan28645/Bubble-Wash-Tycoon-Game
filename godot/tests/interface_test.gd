@@ -405,6 +405,9 @@ func _check_farm() -> void:
 	_expect(state.towns.get("roadside", {}).get("unlocked", []).size() >= _before.unlocked.size(), "Roadside keeps everything built there")
 	_expect(state.gems >= _before.gems, "the gems come along")
 	_expect(_game.sounds.track == "farm", "the farm's own music plays")
+	for def: Dictionary in Data.shop.decor:
+		if def.town in ["roadside", "willowbrook"]:
+			_expect(_game.dresser._thing("decor_" + def.id) != null, "the decoration %s has its model" % def.id)
 	_game.go = _change
 	_game.rules.content_ended = true
 	state.gems += 7

@@ -238,6 +238,7 @@ func _pose(hen: Hen, eating: bool, dt: float) -> void:
 static func show_cow(m: JointedModel, cow: Cow) -> void:
 	m.position = cow.stands
 	m.basis = Basis.from_euler(Vector3(cow.pitch, cow.heading, cow.roll))
+	m.shadow_flat(cow.heading)
 	for i in 4:
 		var leg := cow.legs[i]
 		# Out to the side at the hip first, then swung.

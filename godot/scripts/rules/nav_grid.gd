@@ -6,6 +6,9 @@ extends RefCounted
 ## costs, used in the park, come with the park).
 
 const CELL := 0.5
+## A cell whose middle is right on an obstacle's grown edge is free. Rectangles here are single precision (the web's are
+## double), so "right on it" allows for this much rounding (in cells).
+const EDGE := 0.0001
 
 var _bounds: Rect2
 var _cols: int
@@ -25,10 +28,10 @@ func _init(bounds: Rect2, obstacles: Array[Rect2], radius: float) -> void:
 	_grid.update()
 	# A cell is blocked if its middle is inside an obstacle grown by the radius.
 	for o in obstacles:
-		var c0 := maxi(0, floori((o.position.x - radius - bounds.position.x) / CELL - 0.5) + 1)
-		var c1 := mini(_cols - 1, ceili((o.end.x + radius - bounds.position.x) / CELL - 0.5) - 1)
-		var r0 := maxi(0, floori((o.position.y - radius - bounds.position.y) / CELL - 0.5) + 1)
-		var r1 := mini(_rows - 1, ceili((o.end.y + radius - bounds.position.y) / CELL - 0.5) - 1)
+		var c0 := maxi(0, floori((o.position.x - radius - bounds.position.x) / CELL - 0.5 + EDGE) + 1)
+		var c1 := mini(_cols - 1, ceili((o.end.x + radius - bounds.position.x) / CELL - 0.5 - EDGE) - 1)
+		var r0 := maxi(0, floori((o.position.y - radius - bounds.position.y) / CELL - 0.5 + EDGE) + 1)
+		var r1 := mini(_rows - 1, ceili((o.end.y + radius - bounds.position.y) / CELL - 0.5 - EDGE) - 1)
 		for r in range(r0, r1 + 1):
 			for c in range(c0, c1 + 1):
 				_grid.set_point_solid(Vector2i(c, r))
