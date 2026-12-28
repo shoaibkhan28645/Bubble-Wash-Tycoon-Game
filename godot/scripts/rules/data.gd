@@ -87,6 +87,16 @@ static func park() -> Dictionary:
 static var _park := {}
 
 
+## The airport's tables, from the same place: {"planes", "liveries", "seats", "catering", "solids"}.
+static func airport() -> Dictionary:
+	if _airport.is_empty():
+		_airport = _json("airport")
+	return _airport
+
+
+static var _airport := {}
+
+
 ## A station kind's definition (stations.json); an error for a kind it doesn't have.
 static func station_def(kind: String) -> Dictionary:
 	assert(stations.has(kind), "Unknown station kind: %s" % kind)

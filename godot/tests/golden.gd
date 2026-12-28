@@ -9,7 +9,7 @@ const FILE := "res://tests/golden/golden.json"
 const ON_THE_GROUND := ["around_car", "farm_stores", "drive_seconds", "smooth_route_marked", "guide_target", "help_target", "job_board"]
 ## And these walk there in thousands of small steps, each rounded (or are read off a table of rounded places): to a
 ## millimetre or so.
-const WALKED := ["strollers", "walkups", "farm_traffic", "park_day", "track_frame"]
+const WALKED := ["strollers", "walkups", "farm_traffic", "park_day", "track_frame", "airport_day"]
 ## Godot's own search may pick another of the equally short ways over the grid, which straightens a little differently.
 const ROUTES := ["way_length"]
 
@@ -868,6 +868,191 @@ func _park_day(a: Array) -> Variant:
 				crowd.visitors.map(func(v: ParkCrowd.Visitor) -> Array: return [v.at.x, v.at.y, v.y, v.step, v.patience, v.path.size(), v.wishes.size(), v.child]),
 				carriers.map(func(c: Carrier) -> Array: return c.stack.duplicate()),
 				log.duplicate(),
+			])
+			log.clear()
+	return seen
+
+
+func _ring_at(a: Array) -> Variant:
+	return AirFlight.ring_at(a[0], Data.tuning.airport.ring)
+
+
+func _flight_pay(a: Array) -> Variant:
+	var flight := AirFlight.new(1, "gate1", Data._json("towns/skyport/layout").gates.gate1, 0, {}, Data.tuning.airport, 60.0)
+	flight.boarded = int(a[0])
+	flight.seats = int(a[1])
+	flight.late = a[2]
+	flight.marshalled = a[3]
+	flight.meals = int(a[4])
+	flight.needs_meals = int(a[5])
+	return AirFlight.pay(flight, a[6], int(a[7]), Data.tuning.airport)
+
+
+func _air_road(a: Array) -> Variant:
+	var users: Array[AirRoad.User] = []
+	for u: Array in a[0]:
+		users.append(AirRoad.User.new(u[0], u[1], int(u[2]), u[3]))
+	var far := func(x: float) -> Variant: return x if is_finite(x) else null
+	return [far.call(AirRoad.west_limit(users, users[0])), far.call(AirRoad.east_limit(users, users[0])), AirRoad.swing_out(users, users[0]), AirRoad.may_turn(users, users[0]), AirRoad.ease_to(a[1], a[2], 0.047)]
+
+
+## Numbers read out one after another, round and round.
+static func _rolls(list: Array, drawn := [0]) -> Callable:
+	drawn[0] = 0
+	return func() -> float:
+		drawn[0] += 1
+		return list[(drawn[0] - 1) % list.size()]
+
+
+func _airline(a: Array) -> Variant:
+	var random := _rolls(a[0], [0])
+	var store := {}
+	var airline := Airline.new(Data.tuning.airport.airline, store, Data.tuning.airport.hangar, random)
+	var trips := []
+	for n in 60:
+		var k := n % 2
+		airline.wears = n > 10
+		var next := airline.next(k)
+		var chosen := airline.choose(airline.cities[int(random.call() * 12)].id if n % 5 == 0 else next.id, k)
+		airline.depart(1.0 + (n % 3) * 0.2, k)
+		var home := [airline.away_of(k), airline.update(20.0, k), airline.update(400.0, k), airline.update(1.0, k)]
+		var back := airline.homecoming(1.1, k)
+		if not back.is_empty():
+			back.city = back.city.id
+		if airline.worn(k) and n % 3 == 0:
+			airline.service(k)
+		trips.append([next.id, chosen.get("id", ""), home, back if not back.is_empty() else null, airline.opened_count(), airline.souvenir_count(), airline.full_sets(), airline.fare_bonus(), airline.wear_of(k), airline.fresh_of(k), airline.worn(k), airline.unlocked(3)])
+	return [trips, store]
+
+
+func _air_tower(a: Array) -> Variant:
+	var random := _rolls(a[0], [0])
+	var tower := AirTower.new(Data.tuning.airport.tower, 7, random)
+	var cards := []
+	for n in 40:
+		if n % 3 == 1:
+			tower.choose(n % 4)
+		if n % 7 == 1:
+			tower.choose(n % 4)
+		if n == 30:
+			tower.close_hops()
+		cards.append([tower.chosen, tower.best(), tower.take(n % 2 == 0), tower.cards.duplicate(true)])
+	var fog := AirTower.Fog.new(Data.tuning.airport.fog, random)
+	var banks := []
+	for n in 900:
+		var turned := fog.update(0.9)
+		if turned or n % 50 == 0:
+			banks.append([n, turned, fog.down, fog.level, fog.timer])
+	return [cards, banks]
+
+
+func _celebrity(a: Array) -> Variant:
+	var star := Celebrity.new(Data.tuning.airport.vip, a[0])
+	var seen := []
+	for w: Variant in a[1] + [2, 2, 2]:
+		seen.append([star.grant(Celebrity.WISHES[int(w)]), star.update(20.0), star.patience, star.happy(), star.done])
+	return seen
+
+
+## A day at the airport, played from the same script as the web game's: every plane's way in and out, every passenger from
+## the taxi to their seat.
+func _airport_day(a: Array) -> Variant:
+	var script: Dictionary = a[0]
+	var map: Dictionary = Data._json("towns/skyport/layout")
+	var rules: Dictionary = Data.tuning.airport
+	var drawn := [0]
+	var random := _rolls(script.randoms, drawn)
+	var clock := [0]
+	var log: Array = []
+	var note := func(what: Array) -> void: log.append([clock[0]] + what)
+	var tower := AirTower.new(rules.tower, 7, random)
+	var field := Airfield.new(map, rules, 7, random)
+	field.on_touchdown = func(f: AirFlight) -> void: note.call(["down", f.gate, f.livery])
+	field.on_parked = func(f: AirFlight) -> void:
+		note.call(["parked", f.gate, f.clock])
+		f.needs_fuel = clock[0] > 3000
+		f.needs_cases = 0 if f.kind == "prop" else int(Geo.js_round(3.0 * f.card.get("cases", 1.0)))
+		f.marshalled = f.id % 3 == 0
+	field.on_pushback = func(f: AirFlight) -> void: note.call(["back", f.gate, f.boarded])
+	field.on_airborne = func(f: AirFlight) -> void: note.call(["up", f.gate])
+	field.on_gone = func(f: AirFlight) -> void: note.call(["gone", f.gate, f.late])
+	field.terms = func(gate: String) -> Dictionary: return tower.take(gate == "gate1") if clock[0] > 1500 else {}
+	var pax := AirPassengers.new(map, rules, field, random)
+	pax.on_checked_in = func(p: AirPassengers.Passenger) -> void: note.call(["in", p.gate, p.spot, p.manual, p.plan.duplicate()])
+	pax.on_served = func(p: AirPassengers.Passenger, at: String, manual: bool) -> void: note.call(["served", at, p.gate, manual])
+	pax.on_gave_up = func(p: AirPassengers.Passenger) -> void: note.call(["left", p.at.x])
+	pax.on_boarded = func(p: AirPassengers.Passenger, f: AirFlight) -> void: note.call(["aboard", p.gate, f.boarded])
+	pax.way = func(from: Vector2, to: Vector2) -> Array[Vector2]:
+		var way: Array[Vector2] = [to]
+		if from != to:
+			way.push_front((from + to) / 2.0 + Vector2(1.0, 0.0))
+		return way
+	pax.gate_speed = func(gate: String) -> float: return 1.4 if gate == "gate2" else 1.0
+	pax.screened = ["gate3", "gate4"]
+	var kerb: Array = map.kerb.map(Geo.point)
+	var seen := []
+	for step in int(script.steps):
+		clock[0] = step
+		for b: Array in script.builds:
+			if int(b[0]) != step:
+				continue
+			var what: String = b[1]
+			if what.begins_with("gate"):
+				pax.gates.append(what)
+				field.open_gate(what, 1.5 if step > 0 else 0.0)
+			elif what == "cafe" or what == "dutyfree":
+				pax.open[what] = true
+			elif what == "seats":
+				pax.seats = AirPassengers.seat_spots()
+				pax.reseat()
+			elif what == "pier":
+				pax.pier_lane = true
+			elif what == "runway2":
+				field.runway2 = true
+				tower.close_hops()
+			elif what == "skyqueen":
+				field.open_gate(what, 0.0, true)
+				field.park(what)
+			else:
+				field.open_gate(what, 2.0, what != "cargo")
+		if step == 0:
+			field.send("gate1", 0.5)
+			for i in 6:
+				pax.spawn(kerb[0], 0.2, true)
+		var every := int(script.arrive)
+		if step % every == 0:
+			note.call(["taxi", pax.spawn(kerb[(step / every) % 2], 0.2)])
+		if step % 150 == 0:
+			note.call(["bus", pax.arrive(Geo.point(map.shuttle.stop), 0.1)])
+		field.paused = step % int(script.fog[0]) > script.fog[0] - script.fog[1]
+		var stands := ["mogul", "mogul2", "vip", "jetwash", "hangar", "skyqueen"]
+		for k in stands.size():
+			if step % 1300 == 200 * k + 50:
+				field.call_plane(stands[k])
+		for f in field.flights:
+			if f.phase != AirFlight.PARKED or f.cleared:
+				continue
+			f.fuel = minf(1.0, f.fuel + script.dt / 3.0)
+			if step % 30 == 0:
+				f.cases += 1
+			if f.seats == 0:
+				f.cleared = f.parked_for > 9.0
+				continue
+			f.boarding = f.boarding or f.parked_for > script.turn[0]
+			if f.ready_for > script.turn[1]:
+				f.cleared = true
+				f.perfect = AirFlight.ring_at(f.ready_for, rules.ring).on_target
+				note.call(["cleared", f.gate, f.perfect, f.clock])
+		pax.update(script.dt, {"rate": script.desk if step % 700 < 560 else 0.0, "by_player": step < 2000}, script.speed,
+			func(id: String) -> Dictionary: return {"rate": 1.0 if step % 1000 < script.shops[0 if id == "cafe" else 1] else 0.0, "by_player": step % 2000 < 1000})
+		field.update(script.dt * script.speed)
+		if step % 100 == 0:
+			seen.append([
+				drawn[0],
+				field.flights.map(func(f: AirFlight) -> Array: return [f.gate, f.phase, f.x, f.y, f.z, sin(f.heading), f.pitch, f.bank, f.speed, f.engines, f.boarded, f.walking, f.waiting, f.clock, f.ready_for, f.travelled, f.kind]),
+				pax.all.map(func(p: AirPassengers.Passenger) -> Array: return [p.state, p.at.x, p.up, p.at.y, sin(p.heading), p.seated, p.patience, p.path.size(), p.gate, p.spot]),
+				pax.progress, pax.counters.cafe.line.size(), pax.counters.security.progress,
+				pax.gates.map(func(g: String) -> int: return pax.room(g)), pax.can_arrive(), field.calling("vip"), log.duplicate(),
 			])
 			log.clear()
 	return seen

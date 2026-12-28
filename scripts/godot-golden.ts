@@ -66,6 +66,15 @@ import { shelfBonus, winPlush } from '../src/systems/prizes';
 import { Track, type TrackStyle } from '../src/render/track';
 import { PARK_SOLIDS } from '../src/render/models/park';
 import { Quaternion, Vector3 } from 'three';
+import { SKYPORT } from '../src/core/skyport';
+import { seatAt } from '../src/render/models/airport';
+import type { AirportLayout } from '../src/core/config';
+import { Airfield, flightPay, ringAt, type Flight, type Phase } from '../src/systems/airport';
+import { Passengers, type PaxAvatar, type PaxState } from '../src/systems/passengers';
+import { Airline } from '../src/systems/airline';
+import { Fog, Tower } from '../src/systems/tower';
+import { Celebrity, WISHES } from '../src/systems/vip';
+import { ease, eastLimit, mayTurn, swingOut, westLimit, type Lane, type RoadUser } from '../src/systems/road';
 import type { Carrier } from '../src/systems/carry';
 import type { WalkUpCounter } from '../src/systems/walkups';
 
@@ -1126,6 +1135,195 @@ const seeded = (start: number, n = 1000): number[] => {
       }
     }
     add('park_day', [script], seen);
+  }
+}
+
+// The airport's small sums: the ramp pad's ring, and what a flight pays.
+for (const seconds of [0, 0.03, 0.07, 0.5, 1.1, 1.21, 1.59, 1.6, 1.65, 33.3]) {
+  const { radius, onTarget } = ringAt(seconds, TUNING.airport.ring);
+  add('ring_at', [seconds], { radius, on_target: onTarget });
+}
+for (const [boarded, seats] of [[12, 12], [7, 12], [24, 24], [1, 36]] as const) {
+  for (const late of [false, true]) {
+    for (const [meals, needsMeals] of [[0, 0], [4, 4], [3, 4]] as const) {
+      for (const [streak, marshalled] of [[0, true], [4, false], [25, true]] as const) {
+        const fare = 240000 * 1.37;
+        add('flight_pay', [boarded, seats, late, marshalled, meals, needsMeals, fare, streak], flightPay({ boarded, full: boarded >= seats, late, marshalled, meals, needsMeals }, fare, streak, TUNING.airport).pay);
+      }
+    }
+  }
+}
+
+// The airport's road: who may go how far, swing out or turn round.
+{
+  const rolls = seeded(71, 4000);
+  let i = 0;
+  const roll = (): number => rolls[i++]!;
+  const lanes: Lane[] = ['west', 'east', 'both', 'bay'];
+  for (let n = 0; n < 60; n++) {
+    const users: RoadUser[] = Array.from({ length: 2 + Math.floor(roll() * 5) }, () => ({ x: roll() * 90 - 45, half: 1.5 + roll() * 3, lane: lanes[Math.floor(roll() * 4)]!, speed: roll() * 8 }));
+    const me = users[0]!;
+    const [speed, wanted] = [roll() * 8, roll() * 10];
+    const far = (x: number): number | null => (Number.isFinite(x) ? x : null);
+    add('air_road', [users.map((u) => [u.x, u.half, lanes.indexOf(u.lane), u.speed]), speed, wanted], [far(westLimit(users, me)), far(eastLimit(users, me)), swingOut(users, me), mayTurn(users, me), ease(speed, wanted, 0.047)]);
+  }
+}
+
+// Mogul Air, the tower's cards and its fog, and a celebrity: the same choices, one after another.
+for (const seed of [5, 6, 7]) {
+  const rolls = seeded(seed, 700);
+  let i = 0;
+  const random = (): number => rolls[i++ % rolls.length]!;
+  const store: Record<string, number> = {};
+  const airline = new Airline(TUNING.airport.airline, store, random, TUNING.airport.hangar);
+  const trips: unknown[] = [];
+  for (let n = 0; n < 60; n++) {
+    const k = n % 2;
+    airline.wears = n > 10;
+    const next = airline.next(k);
+    const chosen = airline.choose(n % 5 === 0 ? airline.cities[Math.floor(random() * 12)]!.id : next.id, k);
+    airline.depart(1 + (n % 3) * 0.2, k);
+    const home = [airline.awayOf(k), airline.update(20, k), airline.update(400, k), airline.update(1, k)];
+    const back = airline.homecoming(1.1, k);
+    if (airline.worn(k) && n % 3 === 0) airline.service(k);
+    trips.push([next.id, chosen?.id ?? '', home, back ? { ...back, city: back.city.id } : null, airline.openedCount, airline.souvenirCount, airline.fullSets, airline.fareBonus, airline.wearOf(k), airline.freshOf(k), airline.worn(k), airline.unlocked(3)]);
+  }
+  add('airline', [rolls], [trips, store]);
+  i = 0;
+  const tower = new Tower(TUNING.airport.tower, 7, random);
+  const cards: unknown[] = [];
+  for (let n = 0; n < 40; n++) {
+    if (n % 3 === 1) tower.choose(n % 4);
+    if (n % 7 === 1) tower.choose(n % 4);
+    if (n === 30) tower.closeHops();
+    const chosen = tower.chosen ?? -1;
+    cards.push([chosen, tower.best(), tower.take(n % 2 === 0), tower.cards.map((c) => ({ ...c }))]);
+  }
+  const fog = new Fog(TUNING.airport.fog, random);
+  const banks: unknown[] = [];
+  for (let n = 0; n < 900; n++) {
+    const turned = fog.update(0.9);
+    if (turned || n % 50 === 0) banks.push([n, !!turned, fog.down, fog.level, fog.timer]);
+  }
+  add('air_tower', [rolls], [cards, banks]);
+}
+for (const [pay, order] of [[1, [0, 1, 2]], [1.35, [2, 2, 0, 1, 0]], [2.5, [1, 0]]] as [number, number[]][]) {
+  const star = new Celebrity(TUNING.airport.vip, pay);
+  const seen: unknown[] = [];
+  for (const w of order) seen.push([star.grant(WISHES[w]!), star.update(20), star.patience, star.happy, star.done]);
+  for (let n = 0; n < 3; n++) seen.push([star.grant('limo'), star.update(20), star.patience, star.happy, star.done]);
+  add('celebrity', [pay, order], seen);
+}
+
+// A day at the airport, three times: planes and passengers. In time everything's built: more gates, the café, security,
+// duty-free, seats, the pier's own lane, the stands (called for), the second runway; fog comes down now and then.
+{
+  const layout = SKYPORT.layout as AirportLayout;
+  const phases: Phase[] = ['approach', 'rollout', 'taxiIn', 'parked', 'pushback', 'taxiOut', 'hold', 'lineup', 'takeoff', 'climb'];
+  const states: PaxState[] = ['queue', 'toCounter', 'counter', 'toLounge', 'lounge', 'boarding', 'leaving'];
+  const days = [
+    { steps: 11000, dt: 0.047, seed: 21, builds: { 0: 'gate1', 1200: 'gate2', 2400: 'cafe', 3300: 'gate3', 4200: 'dutyfree', 4800: 'seats', 5600: 'gate4', 6100: 'mogul', 6600: 'vip', 7000: 'pier', 7600: 'cargo', 8300: 'runway2' }, desk: 1.2, shops: [900, 500], arrive: 45, turn: [4, 2], fog: [2500, 400], speed: 1 },
+    { steps: 9000, dt: 0.047, seed: 33, builds: { 0: 'gate1', 100: 'gate3', 200: 'gate4', 300: 'pier', 400: 'dutyfree', 500: 'cafe', 600: 'mogul', 700: 'mogul2', 800: 'cargo', 900: 'jetwash', 1000: 'skyqueen', 1100: 'gate2', 1200: 'hangar' }, desk: 2.5, shops: [600, 450], arrive: 22, turn: [8, 1], fog: [4000, 700], speed: 1.5 },
+    { steps: 9000, dt: 0.047, seed: 47, builds: { 0: 'gate1', 50: 'gate2', 60: 'seats', 100: 'gate3', 150: 'gate4', 200: 'mogul', 250: 'mogul2', 300: 'vip', 350: 'cargo', 400: 'jetwash', 450: 'skyqueen', 500: 'runway2', 550: 'cafe' }, desk: 0.6, shops: [500, 500], arrive: 30, turn: [2, 3], fog: [100000, 1], speed: 1 },
+  ];
+  for (const day of days) {
+    const script = { ...day, builds: Object.entries(day.builds).map(([at, what]) => [Number(at), what] as [number, string]), randoms: seeded(day.seed, 3000) };
+    let step = 0;
+    let drawn = 0;
+    const random = (): number => script.randoms[drawn++ % script.randoms.length]!;
+    let log: unknown[] = [];
+    const note = (...what: unknown[]): void => void log.push([step, ...what]);
+    const tower = new Tower(TUNING.airport.tower, 7, random);
+    const gates: string[] = [];
+    const field = new Airfield(
+      layout,
+      TUNING.airport,
+      7,
+      {
+        onTouchdown: (f) => note('down', f.gate, f.livery),
+        onParked: (f) => {
+          note('parked', f.gate, f.clock);
+          f.needsFuel = step > 3000;
+          f.needsCases = f.kind === 'prop' ? 0 : Math.round(3 * (f.card?.cases ?? 1));
+          f.marshalled = f.id % 3 === 0;
+          if (f.seats === 0) f.clearedFor = 0;
+        },
+        onPushback: (f) => note('back', f.gate, f.boarded),
+        onAirborne: (f) => note('up', f.gate),
+        onGone: (f) => note('gone', f.gate, f.late),
+      },
+      random,
+    );
+    field.terms = (gate) => (step > 1500 ? { ...tower.take(gate === 'gate1') } : null);
+    const pax = new Passengers(
+      layout,
+      TUNING.airport,
+      field,
+      () => gates,
+      () => ({ root: { position: { x: 0, y: 0, z: 0, set: () => 0 }, rotation: { y: 0 }, visible: true }, seated: false, update: () => {} }) as PaxAvatar,
+      {
+        onCheckedIn: (p) => note('in', p.gate, p.spot, p.manual, [...p.plan]),
+        onServed: (p, at, manual) => note('served', at, p.gate, manual),
+        onGaveUp: (p) => note('left', p.x),
+        onBoarded: (p, f) => note('aboard', p.gate, f.boarded),
+      },
+      (from, to) => (from.x === to.x && from.z === to.z ? [to] : [{ x: (from.x + to.x) / 2 + 1, z: (from.z + to.z) / 2 }, to]),
+    );
+    pax.random = random;
+    pax.gateSpeed = (gate) => (gate === 'gate2' ? 1.4 : 1);
+    pax.screened = (gate) => gate === 'gate3' || gate === 'gate4';
+    const seen: unknown[] = [];
+    for (; step < script.steps; step++) {
+      for (const [at, what] of script.builds) {
+        if (at !== step) continue;
+        if (what.startsWith('gate')) {
+          gates.push(what);
+          field.openGate(what, step ? 1.5 : 0);
+        } else if (what === 'cafe' || what === 'dutyfree') pax.open[what] = true;
+        else if (what === 'seats') {
+          pax.seats = seatAt;
+          pax.reseat();
+        } else if (what === 'pier') pax.pierLane = true;
+        else if (what === 'runway2') {
+          field.runway2 = true;
+          tower.closeHops();
+        } else if (what === 'skyqueen') {
+          field.openGate(what, 0, true);
+          field.park(what);
+        } else field.openGate(what, 2, what !== 'cargo');
+      }
+      if (step === 0) {
+        field.send('gate1', 0.5);
+        for (let i = 0; i < 6; i++) pax.spawn(layout.kerb[0]!, 0.2, true);
+      }
+      if (step % script.arrive === 0) note('taxi', pax.spawn(layout.kerb[(step / script.arrive) % 2]!, 0.2));
+      if (step % 150 === 0) note('bus', pax.arrive(layout.shuttle.stop, 0.1));
+      field.paused = step % script.fog[0]! > script.fog[0]! - script.fog[1]!;
+      for (const [k, stand] of ['mogul', 'mogul2', 'vip', 'jetwash', 'hangar', 'skyqueen'].entries()) if (step % 1300 === 200 * k + 50) field.call(stand);
+      for (const f of field.flights) {
+        if (f.phase !== 'parked' || f.cleared) continue;
+        f.fuel = Math.min(1, f.fuel + script.dt / 3);
+        if (step % 30 === 0) f.cases += 1;
+        if (f.seats === 0) f.cleared = f.parkedFor > 9;
+        else {
+          f.boarding ||= f.parkedFor > script.turn[0]!;
+          if (f.readyFor > script.turn[1]!) {
+            f.cleared = true;
+            f.perfect = ringAt(f.readyFor, TUNING.airport.ring).onTarget;
+            note('cleared', f.gate, f.perfect, f.clock);
+          }
+        }
+      }
+      const by = (every: number): { rate: number; byPlayer: boolean } => ({ rate: step % 1000 < every ? 1 : 0, byPlayer: step % 2000 < 1000 });
+      pax.update(script.dt, { rate: step % 700 < 560 ? script.desk : 0, byPlayer: step < 2000 }, script.speed, (id) => by(script.shops[id === 'cafe' ? 0 : 1]!));
+      field.update(script.dt * script.speed);
+      if (step % 100 === 0) {
+        const f = (p: Flight): unknown[] => [p.gate, phases.indexOf(p.phase), p.x, p.y, p.z, Math.sin(p.heading), p.pitch, p.bank, p.speed, p.engines, p.boarded, p.walking, p.waiting, p.clock, p.readyFor, p.travelled, p.kind];
+        seen.push(JSON.parse(JSON.stringify([drawn, field.flights.map(f), pax.all.map((p) => [states.indexOf(p.state), p.x, p.y, p.z, Math.sin(p.avatar!.root.rotation.y), p.avatar!.seated, p.patience, p.path.length, p.gate ?? '', p.spot]), pax.progress, pax.counters.cafe.line.length, pax.counters.security.progress, gates.map((g) => pax.room(g)), pax.canArrive, field.calling('vip'), log])));
+        log = [];
+      }
+    }
+    add('airport_day', [script], seen);
   }
 }
 
