@@ -1,8 +1,8 @@
 class_name Autopilot
 extends RefCounted
-## Plays the car wash the way the web game's play-test bot does (scripts/playthrough.cjs, its `decide` and `steer`):
+## Plays a town the way the web game's play-test bot does (scripts/playthrough.cjs, its `decide` and `steer`):
 ## the tutorial's hand first, then a rush job, then the pad on show once it's affordable, a pile worth fetching, a car waiting at a
-## station nobody works, the cheapest upgrade at most a quarter of the next pad's price, and otherwise it waits on the
+## station nobody works (at the farm, a villager at a counter), the cheapest upgrade at most a quarter of the next pad's price, and otherwise it waits on the
 ## next pad. It walks round what's built (the rush jobs' walking grid; it slides past cars, and side-steps when
 ## stuck) and gives up a while on anything it has gone for for a minute. Used by the headless tests, and in the game as a debug autopilot (`-- --autopilot`).
 
@@ -15,8 +15,10 @@ const DECIDE := 0.25
 const TAP := 1.0
 const TAP_GAP := 0.1
 const TAPS := 4
+## How wide the hero is (metres each side), walking straight in somewhere.
+const HERO_RADIUS := 0.43
 
-var _rules: RoadsideRules
+var _rules: TownRules
 var _path: Array[Vector2] = []
 ## Where the way was planned to, and when it's planned again.
 var _plan_to := Vector2.INF
@@ -40,7 +42,7 @@ var _avoid := {}
 ## Upgrade pads lately visited: id -> seconds of play.
 var _visited := {}
 var _tap_in := TAP
-## Taps made in a row, and the card opened by one (""; "goals", "missions", "board"): its claims are a tap each, then
+## Taps made in a row, and the card opened by one (""; "goals", "missions", "board", "orders"): its claims are a tap each, then
 ## one more closes it.
 var _taps := 0
 var _card := ""
@@ -50,7 +52,7 @@ var _board_seen := false
 var record := {"upgrades": [], "gave_up": [], "escapes": []}
 
 
-func _init(rules: RoadsideRules) -> void:
+func _init(rules: TownRules) -> void:
 	_rules = rules
 
 
@@ -89,18 +91,9 @@ func _decide() -> Dictionary:
 		var share := 0.2 * (next_cost if has_next else maxf(1000.0, s.cash))
 		if in_pile >= 0.5 * cap or in_pile >= share or (has_next and s.cash + in_pile >= r.pads.owed()):
 			return {"at": pile.at, "why": "cash"}
-	# A car waiting at a station nobody works (wash it, fill it up...): stand beside it.
-	var best := {}
-	for st in r.traffic.all():
-		var waiting: bool = st.serving if st is Mart.Counter else st.customer != null and st.customer.state == Car.WAITING
-		if not waiting or r.staff.rate_for(st) > 0.0 or not _ok("station:" + st.id, now):
-			continue
-		var half := st.zone.size.x / 2.0
-		var off := minf(1.25, half - 0.3)
-		var spots: Array = [st.side] if st.side != null else [Vector2(st.at.x - off, st.at.y), Vector2(st.at.x + off, st.at.y)]
-		for at: Vector2 in spots:
-			if best.is_empty() or hero.distance_to(at) < hero.distance_to(best.at):
-				best = {"at": at, "why": "station:" + st.id}
+	# Someone waiting at a station nobody works: a car (wash it, fill it up...: stand beside it), or a villager at a
+	# farm's counter (behind it).
+	var best := _waiting_at_a_station(now)
 	if not best.is_empty():
 		return best
 	# An upgrade worth buying: the cheapest, at most a quarter of the next pad's price.
@@ -119,6 +112,46 @@ func _decide() -> Dictionary:
 	if has_next and _ok("pad", now):
 		return {"at": r.pads.at, "why": "wait on pad"}
 	return {"at": r.layout.player_start, "why": "idle"}
+
+
+## The nearest place to stand where someone waits and nobody works, or {}.
+func _waiting_at_a_station(now: float) -> Dictionary:
+	var r := _rules
+	var hero := r.hero.position
+	var best := {}
+	if r is FarmRules:
+		for c: WalkUps.Counter in r.walkups.counters:
+			if c.front() == null or r.staff.rate_for(c) > 0.0 or not _ok("station:" + c.id, now):
+				continue
+			if best.is_empty() or hero.distance_to(c.at) < hero.distance_to(best.at):
+				best = {"at": c.at, "why": "station:" + c.id}
+		return best
+	for st: Station in r.traffic.all():
+		var waiting: bool = st.serving if st is Mart.Counter else st.customer != null and st.customer.state == Car.WAITING
+		if not waiting or r.staff.rate_for(st) > 0.0 or not _ok("station:" + st.id, now):
+			continue
+		var half := st.zone.size.x / 2.0
+		var off := minf(1.25, half - 0.3)
+		var spots: Array = [st.side] if st.side != null else [Vector2(st.at.x - off, st.at.y), Vector2(st.at.x + off, st.at.y)]
+		for at: Vector2 in spots:
+			if best.is_empty() or hero.distance_to(at) < hero.distance_to(best.at):
+				best = {"at": at, "why": "station:" + st.id}
+	return best
+
+
+## Whether the hero can walk straight from `a` to `b` past what's built (at the farm, where a way in may be off the
+## planner's grid).
+func _straight(a: Vector2, b: Vector2) -> bool:
+	if not _rules is FarmRules:
+		return true
+	var walls: Array[Rect2] = _rules.solids + _rules._fixed
+	var n := ceili(a.distance_to(b) / 0.1)
+	for i in n + 1:
+		var q := a.lerp(b, float(i) / n)
+		for wall in walls:
+			if q.distance_to(q.clamp(wall.position, wall.end)) < HERO_RADIUS:
+				return false
+	return true
 
 
 func _ok(key: String, now: float) -> bool:
@@ -197,6 +230,8 @@ func move(dt: float) -> Vector2:
 			for r: float in [1.2, 1.8, 2.5]:
 				for k in 8:
 					var c := target + Vector2(cos(k * PI / 4.0), sin(k * PI / 4.0)) * r
+					if not _straight(c, target):
+						continue
 					var way := _rules.job_path(hero, c)
 					if way.is_empty() or way.back().distance_to(c) > 0.3:
 						continue
@@ -298,6 +333,10 @@ func _tap_once() -> bool:
 	if r.on_board and not _board_seen and _card == "":
 		_board_seen = true
 		_card = "board"
+	# The farm's orders board, walked up to: its card is open.
+	if r is FarmRules and r.orders_asked:
+		r.orders_asked = false
+		_card = "orders"
 	# An open card: a claim a tap, then closed.
 	if _card != "":
 		if not _claim_one():
@@ -338,6 +377,11 @@ func _claim_one() -> bool:
 				if Daily.mission_ready(s, i):
 					_rules.claim_mission(i)
 					return true
+		"orders":
+			for order: Dictionary in _rules.deliveries.orders():
+				for van: String in _rules.van_ids:
+					if not _rules.auto_vans and _rules.deliveries.can_send(order, van):
+						return _rules.send_order(order.id, van)
 		"board":
 			for i in s.contracts.slots.size():
 				if Contracts.contract_done(s.contracts.slots[i]):

@@ -644,7 +644,7 @@ func _plan_farmhand(carrier: Carrier, at: Vector2) -> Variant:
 	if bay != null and ripe == null:
 		return bay
 	# Apples for the mill, while it's short of them: everything picked goes in at the barn doors (the barn passes it on).
-	var mill := bakery.open and carrier.count("apple") > 0 and barn.count("apple") < Data.tuning.bakery.reserve and barn.has_room()
+	var mill: bool = bakery.open and carrier.count("apple") > 0 and barn.count("apple") < Data.tuning.bakery.reserve and barn.has_room()
 	if mill and ripe == null:
 		return barn.door.get_center()
 	if ripe != null and not _deliver_now(carrier, stand):
@@ -758,9 +758,10 @@ func _guide(_dt: float) -> Dictionary:
 	var pile := cash.fullest_pile()
 	if not pile.is_empty():
 		return _step(pile.at, "guideCash")
-	# The first eggs: pack a carton, then take it to the stand.
+	# The first eggs: pack a carton, then take it to the stand. (Not with a full back, which has no room for one: the
+	# web game's hand points there all the same.)
 	var coop := livestock.first("hens")
-	if coop != null and not state.has_flag(_flag("packed")) and livestock.packs(coop) > 0:
+	if coop != null and not hero_carry.full() and not state.has_flag(_flag("packed")) and livestock.packs(coop) > 0:
 		return _step(coop.zone.get_center(), "guideEggs")
 	if hero_carry.count("eggs") > 0 and stock.stock(stand.id, "eggs") == 0:
 		return _step(_drop_at(stand), "guideStock")

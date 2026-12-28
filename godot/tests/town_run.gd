@@ -1,9 +1,9 @@
 extends SceneTree
-## Plays the whole of Roadside with the autopilot (every pad on offer, not just the trial's), on a fake clock, and
-## prints when each pad was bought next to when the web game's bot bought it (tests/web_bot_times.json), with a line
+## Plays a whole town with the autopilot (Roadside from a new game; TOWN=willowbrook from a save a web bot arrived there
+## with, tests/willowbrook_arrival.json), on a fake clock, and prints when each pad was bought next to when the web game's bot bought it (tests/web_bot_times.json), with a line
 ## a minute on how it's going. One game says little (the web bot's own games differ by up to ten minutes): the exit test,
 ## `npm run godot:pads`, plays sixteen and holds their mean to within 10% of the web bot's.
-##   godot --headless --script res://tests/roadside_run.gd      (MINUTES=60, SEED=7 change the run)
+##   godot --headless --script res://tests/town_run.gd      (MINUTES=60, SEED=7 change the run)
 
 ## The web bot's games ran at this rate (1,207 steps a minute in their logs): how long the hero lingers on a pad, and
 ## so what the bot buys there, depends on it. (STEPS=30 tries another.)
@@ -30,10 +30,14 @@ func _init() -> void:
 	seed(int(OS.get_environment("SEED")) if OS.get_environment("SEED") != "" else 7)
 	WallClock.fake = 1765000000000.0
 	var times: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://tests/web_bot_times.json"))
-	var web: Dictionary = times.roadside
-	var web_rate: Dictionary = times.get("ownPerMinute", {})
+	var town := OS.get_environment("TOWN") if OS.get_environment("TOWN") != "" else "roadside"
+	var web: Dictionary = times.get(town, {})
+	var web_rate: Dictionary = times.get("ownPerMinute", {}) if town == "roadside" else {}
 	var state := GameState.new()
-	var rules := RoadsideRules.new(state, false)
+	if town != "roadside":
+		state = SaveFormat.parse(FileAccess.get_file_as_string("res://tests/%s_arrival.json" % town)).state
+		WallClock.fake = state.saved_at
+	var rules := Empire.open_town(state)
 	var pilot := Autopilot.new(rules)
 	var t := 0.0
 	# Bought: paid for (its building may still be going up), as the web bot counts it.

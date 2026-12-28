@@ -1,4 +1,4 @@
-// The Android version's Roadside exit test: the autopilot plays sixteen new games (tests/roadside_run.gd, a seed each, on
+// The Android version's Roadside exit test: the autopilot plays sixteen new games (tests/town_run.gd, a seed each, on
 // a fake clock), and buys each pad, on average, within 10% of when the web game's bot does (tests/web_bot_times.json).
 // The same seeds always play the same games, so it only changes when the game does.
 // npm run godot:pads [-- <outDir>]     needs `godot` on the path (or GODOT=<path>); about 15 minutes on four cores.
@@ -23,7 +23,7 @@ const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
 /** Plays one game; resolves to { pad id: minute bought }. */
 const play = (seed) =>
   new Promise((resolve, reject) => {
-    const run = spawn(godot, ['--headless', '--script', 'res://tests/roadside_run.gd'], { cwd: 'godot', env: { ...process.env, SEED: String(seed), MINUTES: String(MINUTES) } });
+    const run = spawn(godot, ['--headless', '--script', 'res://tests/town_run.gd'], { cwd: 'godot', env: { ...process.env, SEED: String(seed), MINUTES: String(MINUTES) } });
     let text = '';
     run.stdout.on('data', (d) => (text += d));
     run.stderr.on('data', (d) => (text += d));
