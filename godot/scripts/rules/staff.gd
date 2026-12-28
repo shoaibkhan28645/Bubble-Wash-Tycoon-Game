@@ -9,14 +9,15 @@ extends RefCounted
 ## Hire pad id -> the role's key in characters.json "staff".
 const ROLES := {"washer": "washer", "runner": "runner", "dryerStaff": "dryer", "cashier": "cashier", "valet": "valet", "manager": "manager", "garage": "detailer", "attendant": "attendant", "clerk": "clerk",
 	"standhand": "standhand", "farmhand": "farmhand", "eggcollector": "eggcollector", "milker": "milker", "baker": "baker", "marketstaff": "marketstaff", "orchardhand": "orchardhand",
-	"seller": "seller", "operator": "operator", "vendor": "vendor", "mechanic": "mechanic", "snackrunner": "snackrunner", "janitor": "janitor", "boats": "dockhand", "mascot": "mascot", "crew": "crew"}
+	"seller": "seller", "operator": "operator", "vendor": "vendor", "mechanic": "mechanic", "snackrunner": "snackrunner", "janitor": "janitor", "boats": "dockhand", "mascot": "mascot", "crew": "crew",
+	"dispatcher": "dispatcher", "fueler": "fueler", "caterer": "caterer", "barista": "barista", "dutyclerk": "dutyclerk", "controller": "controller", "marshal": "marshal", "cargocrew": "cargocrew", "engineer": "engineer", "celebrity": "celebrity", "photographer": "photographer"}
 ## Stations each role works.
 const WORKS := {"washer": ["bay"], "dryerStaff": ["dryer", "wax"], "garage": ["garage", "wax"], "attendant": ["pump"], "clerk": ["counter"], "standhand": ["stand"], "marketstaff": ["stall"],
 	"seller": ["booth", "cart", "giftshop"], "vendor": ["ringtoss", "burger"]}
 ## Roles that carry a stack on their back: supplies, or crates of produce.
 const CARRIES := ["runner", "farmhand", "eggcollector", "milker", "baker", "orchardhand", "snackrunner"]
 ## What each worker holds while working a station.
-const TOOLS := {"washer": "sponge", "dryerStaff": "towel", "garage": "polisher", "attendant": "nozzle", "manager": "clipboard", "farmhand": "can", "mechanic": "wrench", "janitor": "broom"}
+const TOOLS := {"washer": "sponge", "dryerStaff": "towel", "garage": "polisher", "attendant": "nozzle", "manager": "clipboard", "farmhand": "can", "mechanic": "wrench", "janitor": "broom", "engineer": "wrench"}
 
 ## The manager's note at each stop of the round; a stop given up on after this long (a car in the way).
 const NOTE_SECONDS := 2.6

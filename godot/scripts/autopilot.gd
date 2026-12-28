@@ -42,7 +42,7 @@ var _avoid := {}
 ## Upgrade pads lately visited: id -> seconds of play.
 var _visited := {}
 var _tap_in := TAP
-## Taps made in a row, and the card opened by one (""; "goals", "missions", "board", "orders"): its claims are a tap each, then
+## Taps made in a row, and the card opened by one (""; "goals", "missions", "board", "orders", "routes"): its claims are a tap each, then
 ## one more closes it.
 var _taps := 0
 var _card := ""
@@ -119,6 +119,9 @@ func _waiting_at_a_station(now: float) -> Dictionary:
 	var r := _rules
 	var hero := r.hero.position
 	var best := {}
+	# (The airport's desk and shops are the guide's to point out: the web bot has no eye for them.)
+	if r is AirportRules:
+		return best
 	if r is FarmRules or r is ParkRules:
 		for c: WalkUps.Counter in (r.walkups if r is FarmRules else r.crowd).counters:
 			if c.front() == null or c.out_of_stock or r.staff.rate_for(c) > 0.0 or not _ok("station:" + c.id, now):
@@ -337,9 +340,14 @@ func _tap_once() -> bool:
 	if r is FarmRules and r.orders_asked:
 		r.orders_asked = false
 		_card = "orders"
+	# Mogul Air's board, stepped up to: its routes are open.
+	if r is AirportRules and r.routes_asked:
+		r.routes_asked = false
+		_card = "routes"
 	# An open card: a claim a tap, then closed.
 	if _card != "":
-		if not _claim_one():
+		# (A city chosen closes the routes by itself.)
+		if not _claim_one() or _card == "routes":
 			_card = ""
 		return true
 	# The open upgrade panel: the cheapest upgrade wanted there.
@@ -382,6 +390,11 @@ func _claim_one() -> bool:
 				for van: String in _rules.van_ids:
 					if not _rules.auto_vans and _rules.deliveries.can_send(order, van):
 						return _rules.send_order(order.id, van)
+		"routes":
+			# The first city it can fly to.
+			if _rules.mogul.ready_plane() >= 0:
+				_rules.mogul.fly(Data.tuning.airport.airline.cities[0].id)
+				return true
 		"board":
 			for i in s.contracts.slots.size():
 				if Contracts.contract_done(s.contracts.slots[i]):

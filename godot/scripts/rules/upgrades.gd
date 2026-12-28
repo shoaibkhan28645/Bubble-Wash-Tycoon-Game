@@ -22,6 +22,20 @@ const TITLES := {
 	"cowbarn": "Cow barn",
 	"van": "Delivery yard",
 	"bakery": "Bakery and market",
+	"checkin": "Check-in desk",
+	"gate1": "Gate 1",
+	"gate2": "Gate 2",
+	"bags": "Baggage",
+	"cafe": "Sky Café and duty-free",
+	"gate3": "Gate 3",
+	"kitchen": "Catering kitchen",
+	"gate4": "Gate 4",
+	"mogul": "Mogul Air",
+	"vip": "VIP lounge",
+	"cargo": "Cargo apron",
+	"hangar": "Maintenance hangar",
+	"jetwash": "Jet wash",
+	"skyqueen": "Sky Queen",
 }
 ## Staff targets get their role in front of the upgrade name; the pumps (one panel for both) their number.
 const STAFF_NAMES := {
@@ -45,9 +59,29 @@ const STAFF_NAMES := {
 	"marketstaff": "Market staff",
 	"field1": "Vegetables",
 	"field2": "Corn",
+	"operator": "Ride operator",
+	"seller": "Ticket seller",
+	"vendor": "Midway vendor",
+	"mechanic": "Mechanic",
+	"snackrunner": "Snack runner",
+	"janitor": "Janitor",
+	"mascot": "Mascot",
+	"crew": "Coaster crew",
+	"agent": "Check-in agent",
+	"handler": "Ground handler",
+	"dispatcher": "Ramp dispatcher",
+	"fuelcrew": "Fuel crew",
+	"caterer": "Catering runner",
+	"shops": "Shop assistants",
+	"marshal": "Marshal",
+	"controller": "Tower controller",
+	"cargocrew": "Cargo crew",
+	"engineer": "Mechanic",
 }
-## The staff room opens once the register is built (minute 2).
-const STAFF_ROOM_AFTER := "register"
+## Upgrade pads (and targets) that go by another name than the pad that brings them: the staff room opens once the
+## register is built (minute 2); Mogul Air's come with its office. (The web game waits for a pad called "mogul", which
+## there isn't: Mogul Air's upgrades never come out there.)
+const COMES_WITH := {"staffRoom": "register", "mogul": "mogulair"}
 
 ## Upgrade pads out, in the order they came out: id -> where (Vector2).
 var shown := {}
@@ -117,7 +151,7 @@ func rows(pad_id: String) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for key: String in Data.upgrades.panels.get(pad_id, []):
 		var target := key.get_slice(".", 0)
-		if target != "player" and not _state.unlocked.has(target):
+		if target != "player" and not _state.unlocked.has(COMES_WITH.get(target, target)):
 			continue
 		var def: Dictionary = Data.upgrades.kinds[key.get_slice(".", 1)]
 		var level := int(_state.level(key))
@@ -159,7 +193,7 @@ func _show_available() -> void:
 	for id: String in _layout.upgrade_pads:
 		if shown.has(id):
 			continue
-		var needs := STAFF_ROOM_AFTER if id == "staffRoom" else id
+		var needs: String = COMES_WITH.get(id, id)
 		if not _state.unlocked.has(needs) or Data.pad_by_id(needs) == null:
 			continue
 		shown[id] = _layout.upgrade_pads[id]

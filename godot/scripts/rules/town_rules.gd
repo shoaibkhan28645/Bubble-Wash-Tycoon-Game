@@ -3,7 +3,7 @@ extends RefCounted
 ## What every town's rules share, one frame at a time, with nothing drawn: the hero, the pads and upgrades, the cash
 ## piles, rush jobs, the story, missions and goals, the shop's boosts, the towns left behind earning, and the ground
 ## the hero may walk and the camera may show (the web game's src/core/view.ts LotView, core/meta.ts, core/town.ts,
-## core/hero.ts and core/jobs.ts). Each town's own rules (RoadsideRules: the car wash; FarmRules: Willowbrook; ParkRules: Starlight Fun Park) fill in
+## core/hero.ts and core/jobs.ts). Each town's own rules (RoadsideRules: the car wash; FarmRules: Willowbrook; ParkRules: Starlight Fun Park; AirportRules: Skyport) fill in
 ## the functions below marked "The town's own". The scene calls step() each frame and draws what it finds here; the
 ## tests call it with a pretend joystick.
 
@@ -288,6 +288,11 @@ func _ended_flag() -> String:
 	return "ended"
 
 
+## What stands in the way only now and then, but is always walked round (the airport's stands: a plane may be on one).
+func _path_solids() -> Array[Rect2]:
+	return []
+
+
 ## Puts down everything on the hero's back.
 func put_down() -> void:
 	pass
@@ -549,6 +554,7 @@ func job_path(from: Vector2, to: Vector2) -> Array[Vector2]:
 		var solid: Array[Rect2] = []
 		solid.append_array(solids)
 		solid.append_array(_fixed)
+		solid.append_array(_path_solids())
 		_job_nav = NavGrid.new(walkable, solid, JOB_NAV_RADIUS)
 		_job_nav_at = clock
 		_job_nav_area = walkable
@@ -688,6 +694,7 @@ func _job_spot_free(p: Vector2) -> bool:
 		_taken.clear()
 		_taken.append_array(solids)
 		_taken.append_array(_fixed)
+		_taken.append_array(_path_solids())
 		var pad_r: float = Data.tuning.pads.radius
 		for id in layout.pads:
 			if not state.unlocked.has(id):

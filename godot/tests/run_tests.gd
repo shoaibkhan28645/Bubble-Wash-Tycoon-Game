@@ -13,6 +13,8 @@ extends SceneTree
 ##  - ads: one at a time and no more often than the rules say, a reward only for one watched to the end, and what each
 ##    reward gives.
 ##  - purchases: a payment pays once whatever goes wrong, and "no ads" does what it says.
+##  - cases: at the airport, cases the hero walked off with still get to their plane once a ground handler's hired, and
+##    go to the bag sorter once there is one (or that plane never leaves, and the hall fills up behind it).
 ##  - passing: traffic along Main Street drives the whole way through, both ways, and only comes on where there's room.
 
 const DT := 1.0 / 30.0
@@ -35,6 +37,7 @@ func _init() -> void:
 	failures.append_array(_ads())
 	failures.append_array(_purchases())
 	failures.append_array(_passing())
+	failures.append_array(_cases())
 	failures.append_array(errors.found())
 	for f in failures:
 		printerr("FAIL ", f)
@@ -612,3 +615,41 @@ func _drivers() -> Array[String]:
 		failures.append("drivers: a driver got out with nothing built, or on the road")
 	print("drivers: %s" % ("PASS" if failures.is_empty() else "FAIL"))
 	return failures
+
+
+## Plays the airport on until a parked plane wants cases that are on the cart, and hands the hero one of them.
+func _hero_with_a_case() -> AirportRules:
+	var state: GameState = SaveFormat.parse(FileAccess.get_file_as_string("res://tests/skyport_arrival.json")).state
+	for id: String in ["fuel", "seats", "gate2", "agent", "bags", "handler", "dispatcher"]:
+		state.unlocked.append(id)
+	var air: AirportRules = Empire.open_town(state)
+	var hall := air.layout.player_start
+	for i in roundi(120.0 / DT):
+		air.hero.position = hall
+		air.step(DT, Vector2.ZERO)
+		for g in air.gates:
+			var k := air.case_for_gate(g.key)
+			if g.wants_cases and k >= 0:
+				air.hero_carry.push(air.belt_cases.pop_at(k))
+				return air
+	return null
+
+
+func _cases() -> Array[String]:
+	var out: Array[String] = []
+	seed(3)
+	var air := _hero_with_a_case()
+	if air == null:
+		Data.use_town("roadside")
+		return ["cases: no plane wanted any in two minutes"]
+	air.step(DT, Vector2.ZERO)
+	if air.hint.get("text", "") != "guideHold":
+		out.append("cases: carrying one past the ground handler, the hand says %s" % air.hint.get("text", "nothing"))
+	var on_cart := air.belt_cases.size()
+	air.state.unlocked.append("sorter")
+	air._add_built("sorter", true)
+	if not air.hero_carry.stack.is_empty() or air.belt_cases.size() != on_cart + 1:
+		out.append("cases: the hero still has %s once the sorter's in" % [air.hero_carry.stack])
+	Data.use_town("roadside")
+	print("cases: carried ones get to their plane, or to the sorter")
+	return out

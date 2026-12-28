@@ -3,7 +3,7 @@ class_name Empire
 ## and which are still to come; and the trip from one to another (src/core/empire.ts, core/boot.ts).
 
 ## The towns this version of the game has.
-const TOWNS := ["roadside", "willowbrook", "starlight"]
+const TOWNS := ["roadside", "willowbrook", "starlight", "skyport"]
 
 
 ## The rules of the town being played, on its own map (a save from a newer version, in a town this one doesn't have,
@@ -17,6 +17,8 @@ static func open_town(state: GameState, rand: Callable = randf) -> TownRules:
 			return FarmRules.new(state, rand)
 		"starlight":
 			return ParkRules.new(state, rand)
+		"skyport":
+			return AirportRules.new(state, rand)
 	return RoadsideRules.new(state, false, rand)
 
 

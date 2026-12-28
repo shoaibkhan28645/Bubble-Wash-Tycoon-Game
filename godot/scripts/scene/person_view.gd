@@ -17,7 +17,7 @@ const BLEND := 0.15
 ## Where a tool sits on the right arm's bone: at the end of the arm, a little in front.
 const HAND := Vector3(0, -0.21, 0.03)
 ## What each worker holds while working, by the pad that hires them (src/systems/staff.ts TOOLS).
-const STAFF_TOOLS := {"washer": "sponge", "dryerStaff": "towel", "garage": "polisher", "attendant": "nozzle", "manager": "clipboard", "farmhand": "can", "mechanic": "wrench", "janitor": "broom"}
+const STAFF_TOOLS := {"washer": "sponge", "dryerStaff": "towel", "garage": "polisher", "attendant": "nozzle", "manager": "clipboard", "farmhand": "can", "mechanic": "wrench", "janitor": "broom", "engineer": "wrench"}
 const TOOLS := {
 	"sponge": [{"box": Vector3(0.13, 0.07, 0.09), "color": "#ffd24a"}],
 	"towel": [{"box": Vector3(0.16, 0.03, 0.12), "color": "#7ee0c3"}],
