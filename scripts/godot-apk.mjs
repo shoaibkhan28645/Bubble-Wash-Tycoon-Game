@@ -32,7 +32,7 @@ if (made.code !== 0 || bad(made.text).length > 0) {
 const dir = mkdtempSync(join(tmpdir(), 'apk-'));
 run('unzip', ['-q', apk, 'assets/*', '-d', dir], '.', 60);
 // Each town at the same time, 90 s of the game.
-const TOWNS = { roadside: 24, willowbrook: 28 };
+const TOWNS = { roadside: 24, willowbrook: 28, starlight: 30, skyport: 34 };
 const play = (town, pads) =>
   new Promise((done) => {
     const args = ['--headless', '--fixed-fps', '10', '--quit-after', '900', '--path', join(dir, 'assets'), '--', '--fresh', `--town=${town}`, '--built=all', '--autopilot'];

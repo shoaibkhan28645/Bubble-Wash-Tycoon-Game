@@ -62,6 +62,28 @@ Offline earnings (`scripts/rules/offline.gd`, from `src/systems/offline.ts`) are
 last save, and when the game comes back after 2 minutes or more in the background (Android often keeps it open), then
 saved at once so they're never paid twice. The game log notes each save and how long it took.
 
+## The four towns
+
+Each town is a set of rules (`TownRules`: `RoadsideRules`, `FarmRules`, `ParkRules`, `AirportRules`), which know nothing
+of the drawing, and a view (`TownView`: `RoadsideView`, `FarmView`, `ParkView`, `AirportView`) that shows what they say.
+The rules come from the web game's `src/core/*Game.ts` and `src/systems`, and the golden tests hold them to it. The land is
+exported from the running web game to `godot/exported/<town>_start.glb`; what's laid later (Skyport's wing, pier and
+second runway) to `<town>_later.glb`. Models with moving parts are one mesh each, their joints turned in the shader
+(`JointedModel`, `shaders/joints.gdshaderinc`), and planes the same (`PlaneView`).
+
+A test run can start in any town, on the save a web bot arrived there with:
+
+```sh
+godot --path . -- --fresh --save=res://tests/skyport_arrival.json --town=skyport --built=all --cash=9e9 --hero=-15,5
+```
+
+`--no-hud` leaves the interface out, `--day=185` sets the time of day (Starlight and Skyport), and `--storm`, `--festival`,
+`--trip`, `--fill` (Starlight), `--fog` and `--vip` (Skyport) bring on what else can happen.
+
+Two things differ from the web game on purpose, both at Skyport: suitcases carried off on the hero's back always have a
+hint to their plane, and go to the sorter once it's there (the web game can leave a jet waiting for them for good); and
+Mogul Air's upgrades come out with its office (the web game waits for a pad that doesn't exist).
+
 ## The Bubble Shop
 
 `ShopView` (`scripts/scene/shop_view.gd`) is the web's `src/ui/shopPanel.ts`: opening it points the 3D picture at the

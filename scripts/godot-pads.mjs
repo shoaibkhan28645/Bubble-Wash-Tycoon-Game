@@ -1,7 +1,7 @@
 // The Android version's exit tests: the autopilot plays sixteen games of a town (tests/town_run.gd, a seed each, on a
 // fake clock), and buys each pad, on average, within 10% of when the web game's bot does (tests/web_bot_times.json).
 // The same seeds always play the same games, so it only changes when the game does.
-// npm run godot:pads [-- [roadside|willowbrook] <outDir>]     needs `godot` on the path (or GODOT=<path>); on four
+// npm run godot:pads [-- [roadside|willowbrook|starlight|skyport] <outDir>]     needs `godot` on the path (or GODOT=<path>); on four
 // cores about 15 minutes for Roadside and 10 for Willowbrook.
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ import { join } from 'node:path';
 const SEEDS = 16;
 /** Minutes played, long enough for every game to reach the last pad compared (Roadside: the landmark; at 36, two of the
  * sixteen didn't, and the mean left them out). */
-const MINUTES = { roadside: 42, willowbrook: 105 };
+const MINUTES = { roadside: 42, willowbrook: 105, starlight: 110, skyport: 110 };
 /** How far off a pad's mean may be; and in minutes, for the first pads (the web bot's log is to a tenth of a minute). */
 const NEAR = 0.1;
 const NEAR_MINUTES = 0.1;

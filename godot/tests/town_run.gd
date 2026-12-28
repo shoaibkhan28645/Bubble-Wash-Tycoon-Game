@@ -1,7 +1,8 @@
 extends SceneTree
 ## Plays a whole town with the autopilot (Roadside from a new game; TOWN=willowbrook from a save a web bot arrived there
-## with, tests/willowbrook_arrival.json), on a fake clock, and prints when each pad was bought next to when the web game's bot bought it (tests/web_bot_times.json), with a line
-## a minute on how it's going. One game says little (the web bot's own games differ by up to ten minutes): the exit test,
+## with, tests/willowbrook_arrival.json; Starlight and Skyport from the saves the web bot's own games there began with, in
+## turn by the seed), on a fake clock, and prints when each pad was bought next to when the web game's bot bought it
+## (tests/web_bot_times.json), with a line a minute on how it's going. One game says little (the web bot's own games differ by up to ten minutes): the exit test,
 ## `npm run godot:pads`, plays sixteen and holds their mean to within 10% of the web bot's.
 ##   godot --headless --script res://tests/town_run.gd      (MINUTES=60, SEED=7 change the run)
 
@@ -27,7 +28,8 @@ func _earned(state: GameState) -> float:
 
 func _init() -> void:
 	var minutes := float(OS.get_environment("MINUTES")) if OS.get_environment("MINUTES") != "" else 60.0
-	seed(int(OS.get_environment("SEED")) if OS.get_environment("SEED") != "" else 7)
+	var game := int(OS.get_environment("SEED")) if OS.get_environment("SEED") != "" else 7
+	seed(game)
 	WallClock.fake = 1765000000000.0
 	var times: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://tests/web_bot_times.json"))
 	var town := OS.get_environment("TOWN") if OS.get_environment("TOWN") != "" else "roadside"
@@ -35,7 +37,9 @@ func _init() -> void:
 	var web_rate: Dictionary = times.get("ownPerMinute", {}) if town == "roadside" else {}
 	var state := GameState.new()
 	if town != "roadside":
-		state = SaveFormat.parse(FileAccess.get_file_as_string("res://tests/%s_arrival.json" % town)).state
+		var starts: Array = times.get(town + "Starts", [])
+		var start := "%s_arrival" % town if starts.is_empty() else "arrivals/%s_%d" % [town, int(starts[(game - 1) % starts.size()])]
+		state = SaveFormat.parse(FileAccess.get_file_as_string("res://tests/%s.json" % start)).state
 		WallClock.fake = state.saved_at
 	var rules := Empire.open_town(state)
 	var pilot := Autopilot.new(rules)
