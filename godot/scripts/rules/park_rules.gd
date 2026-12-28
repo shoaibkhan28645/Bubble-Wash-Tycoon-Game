@@ -188,8 +188,30 @@ func _make_town() -> void:
 
 
 func _open_town() -> void:
+	boosts.broken = broken_rides
+	boosts.fix_all = fix_all
 	if not state.has_flag(_flag("served")):
 		crowd.park_first()
+
+
+func prizes_found() -> int:
+	return Prizes.shelf(state).size() if state.unlocked.has("ringtoss") else -1
+
+
+func chips() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for ride in crowd.rides:
+		var left := crowd.opening_left(ride.id)
+		if left > 0.0:
+			out.append({"icon": "🎉", "text": Words.t("openingChip", {"name": ride.def.name, "time": Words.clock(left)}), "tone": "party"})
+			break
+	if spotless:
+		out.append({"icon": "✨", "text": Words.t("spotlessChip", {"percent": roundi(_rules.spotless.bonus * 100.0)}), "tone": "good"})
+	if not trip.is_empty():
+		out.append({"icon": "🚌", "text": Words.t("tripChip", {"rides": int(trip.rides), "goal": int(trip.goal), "time": Words.clock(trip.left)}), "tone": "trip"})
+	if festival:
+		out.append({"icon": "🎉", "text": Words.t("festivalChip"), "tone": "party"})
+	return out
 
 
 func _arrivals() -> Variant:
@@ -892,7 +914,6 @@ func fix_all() -> void:
 			ride.fixing = 0.0
 			ride.wear = 0.0
 			_say_fixed(ride)
-	fx.sound("mission")
 
 
 # --- Where the park's staff go ------------------------------------------------------------------------------------

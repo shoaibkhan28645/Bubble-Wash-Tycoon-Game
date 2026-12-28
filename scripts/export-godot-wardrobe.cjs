@@ -11,7 +11,7 @@ const { join } = require('node:path');
 
 const url = process.argv[2] || 'http://localhost:5190/';
 const out = join(__dirname, '..', 'godot', 'exported');
-const TOWNS = ['roadside', 'willowbrook'];
+const TOWNS = ['roadside', 'willowbrook', 'starlight', 'skyport'];
 
 (async () => {
   const browser = await chromium.launch();
@@ -46,6 +46,29 @@ const TOWNS = ['roadside', 'willowbrook'];
       root.add(mesh);
       pictures[hat.id] = thumbnails.of({ hat: hat.id });
     }
+    /** The statue's figure as it stands in its pose, no longer posable, and where its head is (for the hero's hat). */
+    const cast = (statue) => {
+      const model = statue.children[1];
+      statue.updateMatrixWorld(true);
+      const at = new THREE.Vector3();
+      const still = [];
+      model.traverse((m) => {
+        if (!m.isMesh) return;
+        const geometry = new THREE.BufferGeometry();
+        const points = new Float32Array(m.geometry.attributes.position.count * 3);
+        for (let i = 0; i < points.length / 3; i++) m.getVertexPosition(i, at).applyMatrix4(m.matrixWorld).toArray(points, i * 3);
+        geometry.setAttribute('position', new THREE.BufferAttribute(points, 3));
+        if (m.geometry.index) geometry.setIndex(Array.from(m.geometry.index.array));
+        geometry.computeVertexNormals();
+        still.push(new THREE.Mesh(geometry, paint));
+      });
+      const head = new THREE.Object3D();
+      head.applyMatrix4(model.getObjectByName('head').matrixWorld);
+      head.name = 'statue_head';
+      statue.remove(model);
+      still.forEach((m, i) => statue.add(Object.assign(m, { name: `gold_${i}` })));
+      statue.add(head);
+    };
     /** Names for the parts the game moves. */
     const NAMES = {
       tubeman: (o) => {
@@ -53,6 +76,13 @@ const TOWNS = ['roadside', 'willowbrook'];
       },
       blower: (o) => (o.children[1].name = 'wheel'),
       scarecrow: (o) => (o.children[0].name = 'sway'),
+      airballoon: (o) => ((o.name = 'afloat'), (o.children[1].name = 'flame')),
+      fountain: (o) => (o.children[1].name = 'jet'),
+      statue: cast,
+      telescope: (o) => (o.children[1].name = 'scope'),
+      globe: (o) => ((o.children[1].children[1].name = 'earth'), (o.children[2].name = 'orbit'), (o.children[2].children[0].rotation.z = -0.35)),
+      biplane: (o) => (o.children[1].children[1].name = 'propeller'),
+      monument: (o) => (o.children[1].name = 'top'),
       beehives: (o) => o.children.slice(1).forEach((bee, i) => (bee.name = `bee_${i}`)),
     };
     for (const decor of SHOP.decor) {

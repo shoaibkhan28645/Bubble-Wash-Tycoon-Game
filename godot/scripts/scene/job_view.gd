@@ -154,6 +154,11 @@ func update(dt: float, hero: PersonView, on_back: float, camera: Camera3D, scale
 	_arrow.point(dt, camera, scale_to_screen, target, top)
 
 
+## How far down the screen its chip reaches (screen units), or `top` when there's none.
+func chip_bottom(top: float) -> float:
+	return _chip.position.y + _chip.size.y if _chip.visible else top
+
+
 ## Puts the ring, the light and one of each thing under `node`, to be drawn once behind the loading screen.
 func warm(node: Node3D) -> void:
 	for mesh in [_ring_mesh(), _beam_mesh()]:

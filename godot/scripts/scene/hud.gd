@@ -84,6 +84,7 @@ var privacy_out: Callable = func() -> bool: return false
 var on_privacy: Callable = func() -> void: pass
 var _privacy: Button
 var _look_button: Button
+var _look_sheet: Sheet
 var _welcome_twice: Button
 var _welcome_made := 0.0
 var _board: Sheet
@@ -99,6 +100,8 @@ var goals: GoalsView
 var daily: DailyView = null
 ## The Bubble Shop (the scene adds it: it needs the rules and what dresses the hero).
 var shop: ShopView = null
+## How far down the screen the chips under the counters reach (screen units): messages come under them.
+var chips_down := 0.0
 const TOAST_SECONDS := 3.0
 ## Another message waiting lets this one go after this long.
 const TOAST_LEAST := 1.6
@@ -363,13 +366,28 @@ func _build_settings() -> void:
 			_panel.open())
 
 
-## The trial version's button in the settings: to a look round Willowbrook finished, or (`there`) back.
+## The trial version's button in the settings: to a look round one of the later towns finished (`go(town)`), or
+## (`there`) back.
 func offer_look_round(go: Callable, there: bool) -> void:
-	_look_button.text = "Back to my own game" if there else "See Willowbrook finished"
+	_look_button.text = "Back to my own game" if there else "See a finished town"
 	_look_button.visible = true
+	_look_sheet = Sheet.new("See a finished town", "Everything's built there. Nothing you do on this visit is saved, and your own game waits as you left it.", 280)
+	for stop: Dictionary in Data.journey:
+		if stop.id == Empire.TOWNS[0] or not Empire.TOWNS.has(stop.id):
+			continue
+		var b := Sheet.button("%s %s" % [stop.icon, stop.name])
+		b.pressed.connect(func() -> void:
+			_look_sheet.close()
+			go.call(stop.id))
+		_look_sheet.body.add_child(b)
+	_add_ok(_look_sheet, "Not now")
+	sheets.add_child(_look_sheet)
 	_look_button.pressed.connect(func() -> void:
 		_panel.close()
-		go.call())
+		if there:
+			go.call("")
+		else:
+			_look_sheet.open())
 
 
 ## A button at a sheet's foot that closes it.
@@ -388,17 +406,22 @@ func set_autopilot(on: bool) -> void:
 
 
 ## The land for the next town is bought, and that town isn't open yet: that's all there is for now (everything he owns
-## keeps running). In this version that's Starlight, after Willowbrook.
+## keeps running); or, in the last town, the whole journey is done.
 func end_card() -> void:
 	_end.open()
 
 
+## The town's own words for its end: "endTitleStarlight" (the first town's have no name on them).
+func _town_word() -> String:
+	return "" if _state.current_town == Empire.TOWNS[0] else _state.current_town.capitalize()
+
+
 func _build_end() -> void:
-	_end = Sheet.new(Words.t("endTitleWillowbrook"), "", 280)
+	_end = Sheet.new(Words.t("endTitle" + _town_word()), "", 280)
 	var trophy := Icons.rect("trophy", 76)
 	trophy.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_end.body.add_child(trophy)
-	_end.body.add_child(Sheet.text(Words.t("endBodyWillowbrook"), 14, UiTheme.SOFT, 280))
+	_end.body.add_child(Sheet.text(Words.t("endBody" + _town_word()), 14, UiTheme.SOFT, 280))
 	_end.on_back = func() -> void:
 		_end.close()
 		on_paused.call()
@@ -674,6 +697,7 @@ func _build_toast() -> void:
 ## Under the cash counter (in portrait, under the goals bar too); in the shop, clear of its tabs.
 func _place_toast() -> void:
 	var y := UiTheme.clear_area(size).position.y + (68.0 if size.x > size.y else 112.0) * UiTheme.PX
+	y = maxf(y, chips_down + 6.0 * UiTheme.PX)
 	_toast.position = Vector2((size.x - _toast.size.x) / 2, shop.toast_at() if shop_open() else y)
 
 

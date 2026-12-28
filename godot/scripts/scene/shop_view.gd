@@ -24,7 +24,7 @@ const FAMILIES := {
 	"staff": ["staffWalk", "breaks", "staffCarry", "staffTips", "staffWork", "offline"],
 	"customers": ["vipChance", "patience", "arrivals", "eveningArrivals", "litterDrop"],
 }
-const BOOST_ICONS := {"speed": "bolt", "convoy": "crown", "refill": "bottle", "build": "cone", "finish": "crane"}
+const BOOST_ICONS := {"speed": "bolt", "convoy": "crown", "refill": "bottle", "fix": "wrench", "build": "cone", "finish": "crane"}
 const HINTS := {"brand": "shopBrandHint", "decor": "shopDecorHint"}
 const QUIET := Color("#8ea5af")
 const PALE_EDGE := Color("#b9cfd6")
@@ -83,7 +83,7 @@ var _offer_ad: Button
 ## What the offer that's open is about: {"reward", "gems", "earned"} (see `ask`).
 var _offered := {}
 ## The ads that pay for a boost, by its kind (the web's reward ids, for the ad reports).
-const BOOST_REWARDS := {"speed": "speed-boost", "convoy": "vip-convoy", "refill": "instant-supply", "build": "halve-build", "finish": "finish-pad"}
+const BOOST_REWARDS := {"speed": "speed-boost", "convoy": "vip-convoy", "refill": "instant-supply", "fix": "fix-rides", "build": "halve-build", "finish": "finish-pad"}
 ## A phone held sideways: the close-up down the left side, everything a size smaller.
 var _wide := false
 ## How wide the shelves are (CSS px), and the size of the window last told to `on_view`.
@@ -1250,11 +1250,14 @@ func _boost_words(kind: String) -> Array:
 	var b := _rules.boosts
 	match kind:
 		"speed":
-			return [Words.t("speedTitle"), Words.t("speedBody"), "" if b.ready(kind) else Words.t("boostOn", {"time": Words.clock(b.left(kind))})]
+			var here := "" if _rules.kind() == "carWash" else "_" + _rules.kind()
+			return [Words.t("speedTitle" + here), Words.t("speedBody" + here), "" if b.ready(kind) else Words.t("boostOn", {"time": Words.clock(b.left(kind))})]
 		"convoy":
 			return [Words.t("convoyTitle"), Words.t("convoyBody"), "" if b.ready(kind) else Words.t("boostWait", {"time": Words.clock(b.left(kind))})]
 		"refill":
 			return [Words.t("refillTitle"), Words.t("refillBody"), "" if b.ready(kind) else Words.t("boostFull")]
+		"fix":
+			return [Words.t("fixTitle"), Words.t("fixBody"), "" if b.ready(kind) else Words.t("boostNoFix")]
 		"build":
 			if b.building() == "":
 				return [Words.t("boostBuild"), Words.t("boostBuildBody"), Words.t("boostNoBuild")]

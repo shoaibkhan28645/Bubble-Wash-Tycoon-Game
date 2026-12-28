@@ -276,13 +276,56 @@ func _put_up(defs: Array) -> void:
 		node.position = Vector3(def.x, def.get("y", 0.0), def.z)
 		node.rotation.y = def.get("rot", 0.0)
 		for m: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
-			m.material_override = Kit.toy
+			var paint: Color = UNLIT.get(String(m.name), Color.WHITE)
+			m.material_override = _gold if m.name.begins_with("gold_") else Kit.toy if paint == Color.WHITE else _lamp(paint)
 		add_child(node)
 		_decor[def.id] = {
 			"node": node, "def": def, "t": 0.0, "next": 0.0,
 			"segments": _numbered(node, "segment_%d"), "wheel": node.find_child("wheel", true, false),
 			"sway": node.find_child("sway", true, false), "bees": _numbered(node, "bee_%d"),
+			"part": node.find_child(MOVES[def.id], true, false) if MOVES.has(def.id) else null,
+			"second": node.find_child(SECOND[def.id], true, false) if SECOND.has(def.id) else null,
 		}
+	_crown_statue()
+
+
+## Something that shines by itself in one colour (a flame, a jet of lit water).
+static func _lamp(colour: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = colour
+	if colour.a < 1.0:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return m
+
+
+static func _golden() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color("#f0c040")
+	m.emission_enabled = true
+	m.emission = Color("#3a2800")
+	m.metallic_specular = 0.0
+	m.roughness = 1.0
+	return m
+
+
+## The statue wears what the hero wears on their head, in gold.
+func _crown_statue() -> void:
+	if not _decor.has("statue"):
+		return
+	var head := (_decor.statue.node as Node3D).find_child("statue_head", true, false) as Node3D
+	var hat: Dictionary = Wardrobe.hero_look(_rules.state, _slot, _id).hat
+	var worn: String = hat.get("id", "")
+	if head == null or head.get_meta("hat", "") == worn:
+		return
+	head.set_meta("hat", worn)
+	for old in head.get_children():
+		old.queue_free()
+	if worn != "":
+		var crown := MeshInstance3D.new()
+		crown.mesh = (_thing("hat_" + worn) as MeshInstance3D).mesh
+		crown.material_override = _gold
+		head.add_child(crown)
 
 
 ## A decoration's moving parts that go by number, from 0.
@@ -314,7 +357,14 @@ const GLINTS := {
 	"goldcar": {"every": 1.6, "count": 2, "speed": 1.2, "spread": 0.6, "up": 1.6, "side": 1.0},
 	"goldcow": {"every": 1.8, "count": 2, "speed": 1.1, "spread": 0.5, "up": 1.7, "side": 0.6},
 	"trophy": {"every": 2.2, "count": 2, "speed": 1.0, "spread": 0.3, "up": 1.4, "side": 0.0},
+	"goldjet": {"every": 1.5, "count": 2, "speed": 1.2, "spread": 0.5, "up": 2.0, "side": 1.0, "deep": 0.6},
+	"monument": {"every": 1.2, "count": 3, "speed": 1.5, "spread": 0.4, "up": 3.4, "side": 0.0},
 }
+## The parts that move on others (named by scripts/export-godot-wardrobe.cjs), and those that shine by themselves.
+const MOVES := {"airballoon": "afloat", "fountain": "jet", "telescope": "scope", "globe": "earth", "biplane": "propeller", "monument": "top"}
+const SECOND := {"airballoon": "flame", "globe": "orbit"}
+const UNLIT := {"flame": Color("#ffb52e"), "jet": Color("#7ee0ff", 0.85)}
+static var _gold := _golden()
 
 
 ## The Tube Dancer dances, the Bubble Blower blows bubbles, the scarecrow sways, the bees buzz round their hives, and
@@ -338,12 +388,47 @@ func _move_decor(dt: float) -> void:
 			var a: float = d.t * (1.4 + i * 0.2) + i * 1.7
 			(d.bees[i] as Node3D).position = Vector3(((i % 3) - 1) * 0.8 + cos(a) * 0.55, 1.0 + sin(a * 2.3) * 0.25, sin(a) * 0.45)
 			(d.bees[i] as Node3D).rotation.y = -a
+		if d.part != null:
+			_move_part(id, d.part, d.second, d.t, dt)
 		if d.t < d.next or not _particles.visible:
 			continue
 		if id == "blower":
 			d.next = d.t + 0.35
 			_particles.burst("bubble", (d.wheel as Node3D).global_position, 2, 1.3, 0.3)
+		elif id == "fountain":
+			d.next = d.t + 0.22
+			_particles.burst("water", node.to_global(Vector3(0, 1.12 + (d.part as Node3D).scale.y, 0)), 3, 2.2, 0.15)
 		elif GLINTS.has(id):
 			var glint: Dictionary = GLINTS[id]
 			d.next = d.t + glint.every
-			_particles.burst("sparkle", node.to_global(Vector3(randf_range(-glint.side, glint.side), glint.up, 0)), glint.count, glint.speed, glint.spread)
+			_particles.burst("sparkle", node.to_global(Vector3(randf_range(-glint.side, glint.side), glint.up, randf_range(-1.0, 1.0) * glint.get("deep", 0.0))), glint.count, glint.speed, glint.spread)
+
+
+## The balloon floats and turns over the lake, its burner flickering; the fountain's jet changes colour; the telescope
+## looks about; the globe turns, a plane flying round it; the biplane's propeller idles; the monument's star turns.
+static func _move_part(id: String, part: Node3D, second: Node3D, t: float, dt: float) -> void:
+	match id:
+		"airballoon":
+			part.position.y = sin(t * 0.55) * 0.35
+			part.rotation.y = t * 0.08
+			second.scale = Vector3.ONE * (0.7 + absf(sin(t * 9.1)) * 0.6)
+		"fountain":
+			part.scale.y = 0.9 + sin(t * 2.2) * 0.3
+			var hue := _hsl(fposmod(t * 0.08, 1.0), 0.75, 0.68)
+			((part as MeshInstance3D).material_override as StandardMaterial3D).albedo_color = Color(hue, 0.85)
+		"telescope":
+			part.rotation = Vector3(0.16 + sin(t * 0.7) * 0.06, sin(t * 0.45) * 0.7 + sin(t * 1.3) * 0.08, 0)
+		"globe":
+			part.rotation.y = t * 0.35
+			second.rotation = Vector3(sin(t * 0.9) * 0.12, t * 0.9, 0)
+		"biplane":
+			part.rotation.x += dt * (3.0 + sin(t * 0.4) * 2.5)
+		"monument":
+			part.rotation.y = t * 0.8
+			part.position.y = 3.35 + sin(t * 1.6) * 0.06
+
+
+## A colour by its hue, saturation and lightness (Godot's own is by value).
+static func _hsl(h: float, s: float, l: float) -> Color:
+	var v := l + s * minf(l, 1.0 - l)
+	return Color.from_hsv(h, 0.0 if v == 0.0 else 2.0 * (1.0 - l / v), v)

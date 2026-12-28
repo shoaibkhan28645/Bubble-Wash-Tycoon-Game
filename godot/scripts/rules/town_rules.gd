@@ -188,6 +188,21 @@ func _kind() -> String:
 	return "carWash"
 
 
+## The kind of town, for the interface's words ("speedTitle_farm").
+func kind() -> String:
+	return _kind()
+
+
+## Plush toys on the prize shelf (Starlight), or -1 where there isn't one yet.
+func prizes_found() -> int:
+	return -1
+
+
+## What's going on here just now, for the chips under the counters: [{"icon", "text", "tone"}].
+func chips() -> Array[Dictionary]:
+	return []
+
+
 ## How the cash piles work here (tuning.json `cash`).
 func _cash_tuning() -> Dictionary:
 	return Data.tuning.cash

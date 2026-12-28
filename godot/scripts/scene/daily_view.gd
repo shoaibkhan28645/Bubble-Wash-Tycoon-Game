@@ -10,10 +10,12 @@ var _rules: TownRules
 var on_shop: Callable = func() -> void: pass
 ## A boost's button was tapped (its kind).
 var on_boost: Callable = func(_kind: String) -> void: pass
+## The prize shelf's button was tapped (Starlight).
+var on_shelf: Callable = func() -> void: pass
 ## The shop is open for business, and has something new that the gems would buy.
 var shop_out := false
 var shop_new := false
-const BOOST_ICONS := {"speed": "bolt", "convoy": "crown", "refill": "bottle", "finish": "crane", "build": "cone"}
+const BOOST_ICONS := {"speed": "bolt", "convoy": "crown", "refill": "bottle", "finish": "crane", "build": "cone", "fix": "wrench"}
 ## One that has just come out (not one that comes and goes with what's happening) glows this long.
 const GLOW_SECONDS := 4.0
 var _started := false
@@ -46,6 +48,7 @@ func _init(rules: TownRules, today: Callable, sheets: Sheet.Layer) -> void:
 	_add_button("missions", "clipboard", open_missions)
 	for kind: String in BOOST_ICONS:
 		_add_button(kind, BOOST_ICONS[kind], func() -> void: on_boost.call(kind), Color.WHITE)
+	_add_button("shelf", "teddy", func() -> void: on_shelf.call())
 	_add_button("discard", "drop", func() -> void: _rules.put_down())
 	_calendar = Sheet.new("🎁 Daily gifts", "Pop in every day for gems! Day 7 brings a free gift from the shop. Miss a day? No worries, you keep your spot.")
 	_calendar_grid = GridContainer.new()
@@ -76,6 +79,16 @@ func _init(rules: TownRules, today: Callable, sheets: Sheet.Layer) -> void:
 	resized.connect(_place)
 
 
+## How far across the screen it's clear of the buttons down the right (screen units).
+func clear_to() -> float:
+	var left := size.x
+	for action: String in _buttons:
+		var b: Button = _buttons[action].button
+		if b.visible:
+			left = minf(left, _column.position.x + b.position.x * _column.scale.x)
+	return left
+
+
 ## Whether a touch here is on a button or an open pop-up.
 func blocks(at: Vector2) -> bool:
 	if _calendar.visible or _missions.visible:
@@ -100,7 +113,8 @@ func update(dt: float) -> void:
 		key += "|%d" % ceili(_rules.boosts.left(kind)) if _rules.boosts.wanted(kind) else "|-"
 	# What pays for a boost: an ad, or gems where there are none.
 	var pays := Words.t("free") if _rules.purchases.no_ads() else "📺" if _rules.ads.has_rewarded() else "💎"
-	key += pays
+	var prizes := _rules.prizes_found()
+	key += "%s|%d" % [pays, prizes]
 	if key != _shown:
 		_shown = key
 		_show_button("calendar", calendar_out, "!" if waiting.calendar else "", waiting.calendar)
@@ -111,6 +125,7 @@ func update(dt: float) -> void:
 			var left := _rules.boosts.left(kind)
 			_show_button(kind, _rules.boosts.wanted(kind), Words.short_clock(left) if left > 0.0 else pays, kind == "speed" and left > 0.0)
 		(_buttons.convoy.button as Button).modulate = Color(1, 1, 1, 0.75) if _rules.boosts.left("convoy") > 0.0 else Color.WHITE
+		_show_button("shelf", prizes >= 0 and Guide.side_button_open(state, "shelf"), str(prizes), false)
 		var carried := _rules.hero_carry.stack.size()
 		_show_button("discard", carried > 0, str(carried), false)
 		_place()
@@ -137,7 +152,7 @@ func update(dt: float) -> void:
 
 func _show_button(action: String, out: bool, badge: String, hot: bool) -> void:
 	var b: Dictionary = _buttons[action]
-	if out and not (b.button as Button).visible and _started and not action in ["refill", "finish", "build", "discard"]:
+	if out and not (b.button as Button).visible and _started and not action in ["refill", "finish", "build", "discard", "fix"]:
 		b.glow = GLOW_SECONDS
 	b.hot = hot
 	(b.button as Button).visible = out

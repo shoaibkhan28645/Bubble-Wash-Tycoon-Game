@@ -91,6 +91,7 @@ var _store: Purchases.Backend = null
 ## Goes to the next town's scene (the tests put their own here).
 var go: Callable = func() -> void: get_tree().change_scene_to_file(SCENE)
 var _leaving := false
+var _chips := EventChips.new()
 ## A test run's own view (`--eye=x,z,metres`), instead of the hero's.
 var _eye := Vector3.ZERO
 
@@ -155,6 +156,7 @@ func _ready() -> void:
 		add_child(view_node)
 	ui.add_child(goal_arrow)
 	job_view.add_to(ui)
+	ui.add_child(_chips)
 	ui.add_child(joystick)
 	hud = Hud.new(state, look)
 	ui.add_child(hud)
@@ -202,6 +204,13 @@ func _ready() -> void:
 		orders = OrdersBoard.new(rules)
 		orders.on_send = (rules as FarmRules).send_order
 		hud.sheets.add_child(orders)
+	if rules is ParkRules:
+		var shelf := PrizeShelf.new(state)
+		hud.sheets.add_child(shelf)
+		hud.daily.on_shelf = func() -> void:
+			joystick.reset()
+			sounds.play("click")
+			shelf.open()
 	hud.daily.on_shop = func() -> void:
 		joystick.reset()
 		sounds.play("click")
@@ -355,15 +364,19 @@ func _travel(id: String) -> void:
 	go.call()
 
 
-## The trial version's look round Willowbrook with everything built (48 minutes of play away, and 85 more to finish),
-## for checking it on a phone: a copy of the game that's never saved. From there, back to the game as it was.
-func _look_round() -> void:
+## Enough on a look round to try the upgrades and a builder or two.
+const LOOK_ROUND_CASH := {"willowbrook": 250000.0, "starlight": 5000000.0}
+
+
+## The trial version's look round `id` with everything built (hours of play away), for checking it on a phone: a copy of
+## the game that's never saved. From there, back to the game as it was.
+func _look_round(id: String) -> void:
 	if _leaving:
 		return
 	_leaving = true
 	joystick.reset()
 	_save("before a look round" if not _looking_round else "after a look round")
-	note("back to the saved game" if _looking_round else "a look round Willowbrook, finished (nothing's saved there)")
+	note("back to the saved game" if _looking_round else "a look round %s, finished (nothing's saved there)" % id)
 	_show_loading()
 	set_process(false)
 	await get_tree().process_frame
@@ -373,10 +386,9 @@ func _look_round() -> void:
 	if not _looking_round:
 		var copy := SaveStore.new(false)
 		copy.state = SaveFormat.parse(SaveFormat.serialize(state)).state
-		if copy.state.current_town != "willowbrook":
-			Empire.switch_town(copy.state, "willowbrook")
+		Empire.switch_town(copy.state, id)
 		_build_there(copy.state, "all")
-		copy.state.cash = maxf(copy.state.cash, 250000.0)
+		copy.state.cash = maxf(copy.state.cash, LOOK_ROUND_CASH.get(id, 0.0))
 		_carried.merge({"saves": copy, "looking round": true})
 	saves = null
 	go.call()
@@ -634,6 +646,9 @@ func _process(delta: float) -> void:
 	_lap("town")
 	_show_goods(dt)
 	job_view.update(dt, hero, rules.hero_carry.stack.size() * GoodsView.ITEM_HEIGHT * GoodsView.PILE_SCALE, camera, _view_scale(), hud.top_band())
+	var under := job_view.chip_bottom(hud.top_band())
+	_chips.show_all(rules.chips(), under, hud.daily.clear_to())
+	hud.chips_down = _chips.bottom(under)
 	_lap("goods")
 	pads_view.update(dt)
 	upgrade_spots.update(dt)
@@ -1055,7 +1070,7 @@ func _show_goal(dt: float) -> void:
 ## Test runs can start further on: `--save=file.json` from a save (which isn't written to), `--town=willowbrook` in
 ## another town, `--built=all` (or a comma-separated list of pads) with them built already, and `--cash=5000` with that
 ## much to spend; `--hero=x,z` stands the hero there, `--eye=x,z,metres` looks at a place from that far off, and
-## `--no-hud` hides the interface.
+## `--no-hud` hides the interface; `--decorated` puts up every decoration.
 func _start_with(args: PackedStringArray) -> void:
 	for arg in args:
 		if arg.begins_with("--save="):
@@ -1068,6 +1083,10 @@ func _start_with(args: PackedStringArray) -> void:
 	for arg in args:
 		if arg.begins_with("--built="):
 			_build_there(state, arg.trim_prefix("--built="))
+		elif arg == "--decorated":
+			for def: Dictionary in Data.shop.decor:
+				if not state.wardrobe.owned.has(def.id):
+					state.wardrobe.owned.append(def.id)
 		elif arg.begins_with("--cash="):
 			state.cash = arg.trim_prefix("--cash=").to_float()
 

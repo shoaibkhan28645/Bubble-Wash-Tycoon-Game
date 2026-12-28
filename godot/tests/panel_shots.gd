@@ -82,6 +82,9 @@ func _panels() -> Dictionary:
 						order.loaded = 3
 						order.special = "buyer"
 			_game.orders.open(),
+		"shelf": func() -> void:
+			_game.state.flags.append_array(["plush:duck", "plush:star", "plush:bear", "plush:unicorn", "plush:golden"])
+			_hud().daily.on_shelf.call(),
 		"play_all": _all_out,
 		"upgrades": func() -> void: _hud().upgrades.open("bay1", "Wash bay 1", func() -> Array[Dictionary]: return _game.rules.upgrades.rows("bay1"), func() -> float: return 900.0),
 	}
@@ -121,10 +124,20 @@ func _all_out() -> void:
 	state.gems = 1250
 	state.supplies["bay1.soap"] = 0.0
 	state.building["truck"] = {"endsAt": WallClock.now_ms() + 4000000.0, "halved": false}
-	_game.rules.hero_carry.push("soap")
+	_game.rules.hero_carry.push("soap" if _game.rules is not ParkRules else "sugar")
+	if _game.rules is ParkRules:
+		var park: ParkRules = _game.rules
+		park.crowd.rides[0].broken = true
+		park.trip = {"rides": 3, "goal": 24, "left": 290.0}
+		park.festival = true
+		park.spotless = true
+		park.crowd.open_ride(park.crowd.rides[1].id)
 	_game.rules.boosts.update(1.0)
 	_hud().suggest(Words.t("nudgeBuy", {"lead": Words.t("nudgeCarry"), "item": "Backpack Blue", "perk": "Carry +2", "gems": 120}), func() -> void: pass)
 	_hud().update(0.1)
+	_game._chips.show_all(_game.rules.chips(), _hud().top_band(), _hud().daily.clear_to())
+	_hud().chips_down = _game._chips.bottom(_hud().top_band())
+	_hud()._place_toast()
 
 
 func _hud() -> Hud:

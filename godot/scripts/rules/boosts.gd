@@ -2,15 +2,18 @@ class_name Boosts
 extends RefCounted
 ## The boosts the shop sells for gems, or for a rewarded ad (the web game's src/core/meta.ts, `rewards` and `boosts`):
 ## everyone washing twice as fast for a while, a convoy of golden VIPs, every supply filled up, a building finished at
-## once, and the last bit of a pad nearly paid for.
+## once, the last bit of a pad nearly paid for, and (in the park) every broken-down ride fixed.
 
-const KINDS := ["speed", "convoy", "refill", "build", "finish"]
+const KINDS := ["speed", "convoy", "refill", "fix", "build", "finish"]
 
 var _state: GameState
 ## Null in a town without cars (no convoy) or station supplies (no refill).
 var _arrivals: Arrivals
 var _supplies: Supplies
 var _pads: PadSystem
+## The park's rides: how many have broken down, and fixing them all (none anywhere else).
+var broken := Callable()
+var fix_all := Callable()
 ## Seconds into the visit, and when the convoy may be called again.
 var _clock := 0.0
 var _convoy_at := 0.0
@@ -47,14 +50,14 @@ func wanted(kind: String) -> bool:
 	match kind:
 		"refill":
 			return _clock < _refill_until
-		"build", "finish":
+		"build", "finish", "fix":
 			return ready(kind)
 	return true
 
 
 ## Whether the shop lists it yet (and this town has something for it to do).
 func out(kind: String) -> bool:
-	if (kind == "convoy" and _arrivals == null) or (kind == "refill" and _supplies == null):
+	if (kind == "convoy" and _arrivals == null) or (kind == "refill" and _supplies == null) or (kind == "fix" and not fix_all.is_valid()):
 		return false
 	return Guide.side_button_open(_state, kind)
 
@@ -68,6 +71,8 @@ func gems(kind: String) -> int:
 			return int(Data.ads.convoy.gems)
 		"refill":
 			return int(Data.ads.refill.gems)
+		"fix":
+			return int(Data.ads.fixRides.gems)
 		"finish":
 			return int(Data.ads.finishPad.gems)
 	return Construction.finish_gems(left(kind)) if building() != "" else 0
@@ -94,6 +99,8 @@ func ready(kind: String) -> bool:
 			return _arrivals != null and left(kind) <= 0.0
 		"refill":
 			return _supplies != null and _supplies.any_short()
+		"fix":
+			return fix_all.is_valid() and broken.call() > 0
 		"build":
 			return building() != ""
 	return _pads.nearly_affordable(Data.ads.finishPad.fraction)
@@ -126,6 +133,8 @@ func use(kind: String, by_ad := false) -> bool:
 			_convoy_at = _clock + Data.ads.convoy.cooldownSeconds
 		"refill":
 			_supplies.fill_all()
+		"fix":
+			fix_all.call()
 		"build":
 			var build: Dictionary = _state.building[building()]
 			# The ad halves what's left; gems finish it.

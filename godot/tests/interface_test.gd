@@ -1,7 +1,7 @@
 extends SceneTree
 ## Runs the real scene without a picture and checks the interface: every pop-up fits the screen held upright and
 ## sideways, so does every tab of the shop, the back button closes what's open (and then leaves, saved), buying the truck
-## goes to Willowbrook and the map's Travel button back again with everything kept, and nothing lays itself out for ever:
+## goes to Willowbrook, its road to Starlight, and the map's Travel button back home with everything kept, and nothing lays itself out for ever:
 ##   godot --headless --script res://tests/interface_test.gd -- --fresh --built=register,washer,bay2,pump1,mart
 
 const WARM := 45
@@ -80,6 +80,12 @@ func _init() -> void:
 	for i in 3:
 		_steps.append(func() -> void: pass)
 	_steps.append(_check_orders)
+	_steps.append(_buy_park)
+	_steps.append(_arrived.bind("starlight"))
+	_steps.append(_check_park)
+	for i in 3:
+		_steps.append(func() -> void: pass)
+	_steps.append(_check_park_panels)
 	_steps.append(_map_back)
 	_steps.append(_arrived.bind("roadside"))
 	_steps.append(_check_home)
@@ -451,11 +457,57 @@ func _check_orders() -> void:
 	_expect(not board.visible, "back closes the orders board")
 
 
+## The road to Starlight (the farm's last pad), with a plush won and an ad to watch there.
+func _buy_park() -> void:
+	_game.go = _change
+	_before.gems = _game.state.gems
+	_game.rules._on_built(Data.pads.filter(func(pad: Dictionary) -> bool: return pad.get("effects", {}).get("travel", "") != "")[0].id)
+
+
+func _check_park() -> void:
+	var state: GameState = _game.state
+	_expect(_game.town is ParkView and _game.rules is ParkRules, "the farm's road goes to Starlight")
+	_expect(state.towns.has("roadside") and state.towns.has("willowbrook"), "the first two towns are kept")
+	_expect(state.gems >= _before.gems, "the gems come along to the park")
+	_expect(_game.sounds.track == "park", "the park's own music plays")
+	for def: Dictionary in Data.shop.decor:
+		_expect(_game.dresser._thing("decor_" + def.id) != null, "the decoration %s has its model" % def.id)
+	_expect(not _hud().daily._buttons.shelf.button.visible, "no prize shelf before the ring toss")
+	# A ring toss with two prizes won, a broken-down ride, and a school trip on.
+	state.unlocked.append("ringtoss")
+	state.flags.append_array(["plush:duck", "plush:golden"])
+	var park: ParkRules = _game.rules
+	park.crowd.rides[0].broken = true
+	park.trip = {"rides": 3, "goal": 24, "left": 60.0}
+	park.festival_forced = true
+	state.play_seconds = maxf(state.play_seconds, 5000.0)
+
+
+func _check_park_panels() -> void:
+	var park: ParkRules = _game.rules
+	_expect(_hud().daily._buttons.shelf.button.visible and _hud().daily._buttons.fix.button.visible, "the prize shelf and the fix have their buttons")
+	var chips := park.chips()
+	_expect(chips.any(func(chip: Dictionary) -> bool: return chip.tone == "trip" and chip.text.contains("3/24")), "the school trip has its chip")
+	_expect(_game._chips.visible and _game._chips._shown == chips.size(), "the chips show")
+	_expect(_game._chips.position.y >= _hud().top_band(), "the chips are clear of the counters")
+	_hud().daily.on_shelf.call()
+	var shelf: PrizeShelf = _hud().sheets.opened().back()
+	_expect(shelf != null and shelf._title.text.contains("2/12"), "the prize shelf shows two of twelve")
+	_expect(shelf.size.y <= _hud().size.y + 0.5, "the prize shelf fits")
+	_press_back()
+	_game.state.gems = 50.0
+	_expect(park.boosts.use("fix") and park.broken_rides() == 0 and _game.state.gems == 42.0, "fixing every ride costs 8 gems")
+	_expect(not park.boosts.ready("fix"), "with nothing broken there's nothing to fix")
+	_game.go = _change
+	_before.gems = _game.state.gems
+
+
 func _map_back() -> void:
 	_hud().empire.open()
 	var go: Button = null
 	for b: Button in _hud().empire.find_children("*", "Button", true, false):
-		if b.text == Words.t("mapTravel"):
+		# (The first stop is home.)
+		if b.text == Words.t("mapTravel") and go == null:
 			go = b
 	_expect(go != null, "the map offers to travel")
 	if go != null:
@@ -465,7 +517,7 @@ func _map_back() -> void:
 func _check_home() -> void:
 	var state: GameState = _game.state
 	_expect(_game.town is RoadsideView and _game.rules is RoadsideRules, "the map's Travel button goes back to Roadside")
-	_expect(state.unlocked.has("mart") and state.towns.has("willowbrook"), "both towns are kept")
+	_expect(state.unlocked.has("mart") and state.towns.has("willowbrook") and state.towns.has("starlight"), "all the towns are kept")
 	_expect(state.gems >= _before.gems, "the gems come back too")
 	_expect(state.current_town == "roadside" and not state.towns.has("roadside"), "Roadside is the town he's in")
 	# (Its story may have a card for him by now.)
@@ -477,8 +529,12 @@ func _look_round() -> void:
 	_game.set_process(true)
 	_game.go = _change
 	_hud().offer_look_round(_game._look_round, false)
-	_expect(_hud()._look_button.visible, "the settings offer a look round Willowbrook")
+	_expect(_hud()._look_button.visible, "the settings offer a look round a finished town")
 	_hud()._look_button.pressed.emit()
+	_expect(_hud()._look_sheet.visible, "which town is asked")
+	for b: Button in _hud()._look_sheet.find_children("*", "Button", true, false):
+		if b.text.contains("Willowbrook"):
+			b.pressed.emit()
 
 
 func _check_look_round() -> void:
@@ -487,7 +543,7 @@ func _check_look_round() -> void:
 	_expect(Data.pads.all(func(pad: Dictionary) -> bool: return state.unlocked.has(pad.id)), "everything's built there")
 	_expect(not _game.saves.enabled, "a look round is never saved")
 	_game.go = _change
-	_game._look_round()
+	_game._look_round("")
 
 
 ## (A test run saves nothing, so his own game is a new one here.)
