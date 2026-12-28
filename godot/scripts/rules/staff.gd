@@ -7,11 +7,14 @@ extends RefCounted
 ## draws each helper from `helpers`.
 
 ## Hire pad id -> the role's key in characters.json "staff".
-const ROLES := {"washer": "washer", "runner": "runner", "dryerStaff": "dryer", "cashier": "cashier", "valet": "valet", "manager": "manager", "garage": "detailer", "attendant": "attendant", "clerk": "clerk"}
+const ROLES := {"washer": "washer", "runner": "runner", "dryerStaff": "dryer", "cashier": "cashier", "valet": "valet", "manager": "manager", "garage": "detailer", "attendant": "attendant", "clerk": "clerk",
+	"standhand": "standhand", "farmhand": "farmhand", "eggcollector": "eggcollector", "milker": "milker", "baker": "baker", "marketstaff": "marketstaff", "orchardhand": "orchardhand"}
 ## Stations each role works.
-const WORKS := {"washer": ["bay"], "dryerStaff": ["dryer", "wax"], "garage": ["garage", "wax"], "attendant": ["pump"], "clerk": ["counter"]}
+const WORKS := {"washer": ["bay"], "dryerStaff": ["dryer", "wax"], "garage": ["garage", "wax"], "attendant": ["pump"], "clerk": ["counter"], "standhand": ["stand"], "marketstaff": ["stall"]}
+## Roles that carry a stack on their back: supplies, or crates of produce.
+const CARRIES := ["runner", "farmhand", "eggcollector", "milker", "baker", "orchardhand"]
 ## What each worker holds while working a station.
-const TOOLS := {"washer": "sponge", "dryerStaff": "towel", "garage": "polisher", "attendant": "nozzle", "manager": "clipboard"}
+const TOOLS := {"washer": "sponge", "dryerStaff": "towel", "garage": "polisher", "attendant": "nozzle", "manager": "clipboard", "farmhand": "can"}
 
 ## The manager's note at each stop of the round; a stop given up on after this long (a car in the way).
 const NOTE_SECONDS := 2.6
@@ -41,11 +44,14 @@ class Helper:
 	var working: Station = null
 	var on_break := 0.0
 	var worked := 0.0
-	## The runner's back (supplies), else null.
+	## The back of a role that carries (CARRIES), else null.
 	var carrier: Carrier = null
-	## Doing something with their hands where they stand (the manager's note), and what they face meanwhile.
+	## Doing something with their hands where they stand (the manager's note, the farmhand watering), and what they face
+	## meanwhile.
 	var acting := 0.0
 	var act_face: Variant = null
+	## The tool's in hand while they walk (the farmhand's full watering can).
+	var holding := false
 	## The cashier bent over a pile.
 	var hold := 0.0
 	## The manager: which stop of the round, how long at it, and keeping an eye on a golden VIP.
@@ -113,6 +119,10 @@ class Helper:
 
 
 var helpers: Array[Helper] = []
+## How each of a town's own carrying roles plans its round, by role: (carrier, at: Vector2) -> Vector2 or null (home).
+var carry_plans := {}
+## Extra speed (a multiplier) and carry (items) per role: {"farmhand": {"speed", "carry"}} once the pickup's here.
+var bonuses := {}
 var _layout: TownLayout
 var _state: GameState
 var _cash: CashSystem
@@ -136,13 +146,37 @@ func hire(pad_id: String) -> void:
 			return
 	var helper := Helper.new(pad_id, _layout.pads.get(pad_id, _home(pad_id)))
 	helper.target = _home(pad_id)
-	if pad_id == "runner":
+	if CARRIES.has(pad_id):
 		# Fresh Mint (the brand theme): one more carried by every member of staff.
-		helper.carrier = Carrier.new(func() -> Vector2: return helper.position, func() -> int: return int(Data.tuning.supplies.carryBase + Economy.level_step(Data.upgrades.kinds.staffCarry, _state.level(pad_id + ".staffCarry")) + Perks.here(_state, "staffCarry")))
+		helper.carrier = Carrier.new(func() -> Vector2: return helper.position, func() -> int: return int(Data.tuning.supplies.carryBase + Economy.level_step(Data.upgrades.kinds.staffCarry, _state.level(pad_id + ".staffCarry")) + bonuses.get(pad_id, {}).get("carry", 0.0) + Perks.here(_state, "staffCarry")))
+		# Staff pick and pack faster too in the Royal Purple theme.
+		helper.carrier.hand_speed = func() -> float: return Perks.boost_here(_state, "staffWork")
 	helpers.append(helper)
 
 
-## The runner's back: supplies.
+## The helper in a role, or null.
+func helper_of(role: String) -> Helper:
+	for h in helpers:
+		if h.role == role:
+			return h
+	return null
+
+
+## A helper stops where they are for a while, doing something with their hands (the farmhand watering), facing `face`.
+func act(role: String, seconds: float, face: Vector2) -> void:
+	var helper := helper_of(role)
+	if helper != null:
+		helper.acting = seconds
+		helper.act_face = face
+
+
+## Still busy with what `act` gave them.
+func is_acting(role: String) -> bool:
+	var helper := helper_of(role)
+	return helper != null and helper.acting > 0.0
+
+
+## The backs of everyone who carries: the runner's supplies, the farm helpers' crates and cartons.
 func carriers() -> Array[Carrier]:
 	var out: Array[Carrier] = []
 	for h in helpers:
@@ -192,7 +226,7 @@ func update(dt: float, stations: Array[Station], supplies: Supplies, obstacles: 
 					return true
 			return false
 		# The speed upgrade makes them quicker at the job, not on their feet: they walk at a natural pace.
-		var speed: float = Data.tuning.staff.walkSpeed * Perks.boost_here(_state, "staffWalk")
+		var speed: float = Data.tuning.staff.walkSpeed * bonuses.get(helper.role, {}).get("speed", 1.0) * Perks.boost_here(_state, "staffWalk")
 		if _take_break(dt, helper):
 			helper.ground_speed = 0.0
 			continue
@@ -205,6 +239,10 @@ func update(dt: float, stations: Array[Station], supplies: Supplies, obstacles: 
 		if helper.role == "runner":
 			if supplies != null:
 				_plan_run(helper, stations, supplies)
+		elif carry_plans.has(helper.role):
+			helper.assigned = null
+			var to: Variant = carry_plans[helper.role].call(helper.carrier, helper.position)
+			helper.target = to if to != null else _home(helper.role)
 		elif helper.role == "cashier":
 			_plan_cashier(dt, helper)
 		elif helper.role == "manager":

@@ -790,8 +790,8 @@ func _lap_end(delta: float) -> void:
 ## Everything the rules asked to be seen and heard this frame.
 func _take_fx() -> void:
 	var fx := rules.fx
-	for s in fx.sounds:
-		sounds.play(s)
+	for i in fx.sounds.size():
+		sounds.play(fx.sounds[i], fx.levels[i])
 	for b in fx.bursts:
 		if particles.visible:
 			particles.burst(b.kind, b.at, b.count, b.speed, b.spread)

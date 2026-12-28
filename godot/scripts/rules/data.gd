@@ -16,6 +16,11 @@ static var jobs: Variant = _json("jobs")
 static var contracts: Variant = _json("contracts")
 static var daily: Variant = _json("daily")
 static var shop: Variant = _json("shop")
+## A farm's crops, and everything it sells (the crops, then eggs, milk, bread and pies), in the web game's order; the
+## goods' ids, in that order.
+static var crops: Dictionary = _json("crops")
+static var goods: Dictionary = crops.merged(_json("goods"))
+static var good_ids: Array = goods.keys()
 static var ranks: Variant = _json("ranks")
 ## The towns in the order they open: [{"id", "name", ...}].
 static var journey: Variant = _json("journey")
@@ -26,6 +31,8 @@ static var layout := TownLayout.new(_json("towns/roadside/layout"))
 static var goals: Variant = _json("towns/roadside/goals")
 static var story: Variant = _json("towns/roadside/story")
 
+## A field's plot (width across, depth along), in metres.
+const PLOT := Vector2(2.6, 2.8)
 ## Half the gap in the lot's side hedge where each driveway goes out (art: render/terrain.ts).
 const DRIVEWAY_GAP := 1.75
 ## The side hedge starts this far in from the lot's front, leaving the pavement by the crossing open.

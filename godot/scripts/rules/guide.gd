@@ -20,6 +20,14 @@ const TEXT := {
 	"guideSupplyDrop": "Bring them to the station",
 	"guideFuel": "Fill up this car",
 	"guideUpgrade": "Upgrade your wash bay",
+	"guideHarvest": "Stand on the ripe crops to pick them",
+	"guideStock": "Bring the crates to the farm stand",
+	"guideServe": "Stand behind the counter to serve",
+	"guideEggs": "Pack the eggs into cartons",
+	"guideLoadVan": "Load the van",
+	"guideOrders": "Pick a delivery order",
+	"guideMilk": "Bottle the milk",
+	"guideBakery": "Pick up the baking",
 }
 ## What the hand says over a station kept waiting, by its kind.
 const WAITING_TEXT := {"bay": "guideWash", "pump": "guideFuel", "counter": "guideTill"}

@@ -5,6 +5,8 @@ extends RefCounted
 ## queued, so the rules never touch a scene (and the tests run them without one). The scene takes them each frame.
 
 var sounds: Array[String] = []
+## How loud each of them is (0..1: heard from further off).
+var levels: Array[float] = []
 ## {"kind": "sparkle"|"confetti"|"bubble"|"water", "at": Vector3, "count": int, "speed": float, "spread": float}
 var bursts: Array[Dictionary] = []
 ## {"text": String, "at": Vector3, "style": "cash"|"tip"|"combo"|"star"}
@@ -13,8 +15,9 @@ var floaters: Array[Dictionary] = []
 var flights: Array[Dictionary] = []
 
 
-func sound(name: String) -> void:
+func sound(name: String, level := 1.0) -> void:
 	sounds.append(name)
+	levels.append(level)
 
 
 func burst(kind: String, at: Vector3, count: int, speed: float, spread: float) -> void:
@@ -31,6 +34,7 @@ func fly(from: Vector3, to: Vector3, seconds: float) -> void:
 
 func clear() -> void:
 	sounds.clear()
+	levels.clear()
 	bursts.clear()
 	floaters.clear()
 	flights.clear()

@@ -6,9 +6,9 @@ const FILE := "res://tests/golden/golden.json"
 ## Checks whose answers are places on the ground: Godot keeps a Vector2 in single precision (about 7 digits), the web
 ## game in double, so they agree to a hundred-thousandth of a metre rather than exactly. Money and times are doubles
 ## in both and must match to the last digit.
-const ON_THE_GROUND := ["smooth_route_marked", "guide_target", "help_target", "job_board"]
+const ON_THE_GROUND := ["around_car", "farm_stores", "drive_seconds", "smooth_route_marked", "guide_target", "help_target", "job_board"]
 ## And these walk there in thousands of small steps, each rounded: to a millimetre or so.
-const WALKED := ["strollers"]
+const WALKED := ["strollers", "walkups", "farm_traffic"]
 
 var failures: Array[String] = []
 var checked := 0
@@ -28,8 +28,27 @@ func run() -> void:
 		for c in golden[name]:
 			checked += 1
 			var got: Variant = check.call(c.args)
-			if not _same(got, c.expect, 1e-5 if ON_THE_GROUND.has(name) else 1e-3 if WALKED.has(name) else 1e-9):
-				failures.append("%s%s: got %s, want %s" % [name, JSON.stringify(c.args), JSON.stringify(got), JSON.stringify(c.expect)])
+			var tolerance := 1e-5 if ON_THE_GROUND.has(name) else 1e-3 if WALKED.has(name) else 1e-9
+			if not _same(got, c.expect, tolerance):
+				failures.append("%s%s: %s" % [name, _short(c.args), _first_difference(got, c.expect, tolerance)])
+
+
+static func _short(value: Variant) -> String:
+	var text := JSON.stringify(value)
+	return text if text.length() <= 300 else text.left(300) + "..."
+
+
+## Where two answers first differ, deep inside them, and what's there.
+func _first_difference(a: Variant, b: Variant, tolerance: float) -> String:
+	if a is Array and b is Array:
+		for i in mini(a.size(), b.size()):
+			if not _same(a[i], b[i], tolerance):
+				return "[%d]%s" % [i, _first_difference(a[i], b[i], tolerance)]
+	if a is Dictionary and b is Dictionary:
+		for k in b:
+			if a.has(k) and not _same(a[k], b[k], tolerance):
+				return ".%s%s" % [k, _first_difference(a[k], b[k], tolerance)]
+	return ": got %s, want %s" % [_short(a), _short(b)]
 
 
 ## Numbers within `tolerance` (relative, or absolute below 1), everything else exactly.
@@ -500,3 +519,170 @@ func _background_income(a: Array) -> Variant:
 
 func _upgrade_cost_of(a: Array) -> Variant:
 	return UpgradeSystem.cost_of(a[0], int(a[1]), a[2])
+
+
+static func _farm() -> TownLayout:
+	return TownLayout.new(Data._json("towns/willowbrook/layout"))
+
+
+static func _pt(a: Array) -> Vector2:
+	return Vector2(a[0], a[1])
+
+
+## The next of a list of random numbers, round and round.
+static func _drawing(randoms: Array) -> Callable:
+	var drawn := [0]
+	return func() -> float:
+		drawn[0] += 1
+		return randoms[(drawn[0] - 1) % randoms.size()]
+
+
+func _car_in(a: Array) -> Variant:
+	var cars: Array[Rect2] = []
+	cars.assign(a[2].map(func(r: Dictionary) -> Rect2: return Geo.rect_of(r)))
+	return RoadRules.car_in(_pt(a[0]), _pt(a[1]), cars)
+
+
+func _around_car(a: Array) -> Variant:
+	return RoadRules.around_car(_pt(a[0]), _pt(a[1]), Geo.rect_of(a[2])).map(func(p: Vector2) -> Array: return [p.x, p.y])
+
+
+## Two people carrying goods about the farm to a timetable: everything it grows, keeps, bakes, sells and sends off.
+func _farm_stores(a: Array) -> Variant:
+	var script: Dictionary = a[0]
+	var layout := _farm()
+	var state := GameState.new()
+	var log: Array = []
+	var places: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
+	var carriers: Array = []
+	for b in 2:
+		var back := Carrier.new(func() -> Vector2: return places[b], func() -> int: return int(script.most[b]))
+		back.hand_speed = func() -> float: return script.speeds[b]
+		carriers.append(back)
+	var who := func(c: Carrier) -> int: return carriers.find(c)
+	var time: Array[float] = [script.start]
+	var crops := Crops.new(state, layout, func(field: String) -> float: return 1.5 if field == "orchard" else 1.25, func(c: Carrier, plot: Crops.Plot) -> void: log.append("pick %d %s" % [who.call(c), plot.id]))
+	crops.add_field("field1", "veg")
+	crops.add_field("field2", "corn")
+	crops.add_field("orchard", "apple")
+	var livestock := Livestock.new(state, layout, func(pen: String) -> float: return 6.0 if pen == "henhouse" else 2.0, func(c: Carrier, pen: Livestock.Pen) -> void: log.append("pack %d %s" % [who.call(c), pen.id]), func(c: Carrier) -> void: log.append("feed %d" % who.call(c)))
+	livestock.add_pen("henhouse", time[0])
+	livestock.add_pen("cowbarn", time[0])
+	livestock.add_feeder("feedstore")
+	var stock := StandStock.new(state, func() -> float: return 2.0, func(c: Carrier, id: String) -> void: log.append("drop %d %s" % [who.call(c), id]))
+	var barn := BarnStore.new(state, Geo.rect_of(layout.raw.machines.barnDoor), func() -> float: return 40.0)
+	var bakery := Bakery.new(state, layout.raw.bakery, barn, func() -> float: return 1.25, func(c: Carrier, good: String) -> void: log.append("bake %d %s" % [who.call(c), good]))
+	bakery.start(time[0])
+	barn.keep = func(good: String) -> int: return int(Data.tuning.bakery.reserve) if good == "corn" or good == "apple" else 0
+	var vans := ["van", "tanker"]
+	var deliveries := Deliveries.new(state, func() -> Array: return vans, func() -> Array: return ["veg", "corn", "eggs", "milk", "apple", "bread", "pie"], func() -> bool: return script.auto, func(order: Dictionary, van: String) -> void: log.append("paid %d %s" % [order.pay, van]), _drawing(script.randoms))
+	deliveries.on_hand = func(good: String) -> float:
+		var n := barn.count(good) + bakery.made(good)
+		if good == "eggs" or good == "milk":
+			n += livestock.packs(livestock.pen("henhouse" if good == "eggs" else "cowbarn"))
+		return n + crops.plots.filter(func(p: Crops.Plot) -> bool: return p.crop == good and crops.ripe(p, time[0])).size()
+	deliveries.on_dropped = func(order: Dictionary) -> void: log.append("dropped %s %d %d" % [order.good, order.loaded, barn.store(order.good, int(order.loaded))])
+	deliveries.trip_scale = func(van: String) -> float: return 0.9 if van == "van" else 1.0
+	var stands := ["stand", "market"].map(func(id: String) -> Dictionary: return {"id": id, "zone": Geo.rect_of(layout.raw.counters[id].zone)})
+	var at := [0, 0]
+	var left := [0, 0]
+	var seen := []
+	var dt := 0.05
+	for step in int(script.steps):
+		time[0] += dt * 1000.0 * script.rate + (script.away[1] if step == script.away[0] else 0.0)
+		var now := time[0]
+		for b in 2:
+			var tour: Array = script.tours[b]
+			var spot: Array = tour[at[b] % tour.size()]
+			places[b] = Vector2(spot[0], spot[1])
+			left[b] += 1
+			if left[b] >= spot[2]:
+				at[b] += 1
+				left[b] = 0
+		crops.update(dt, now, carriers)
+		livestock.update(dt, now, carriers)
+		bakery.update(dt, now, carriers)
+		deliveries.update(now)
+		for van: String in vans:
+			deliveries.load_van(van, Geo.rect_of(layout.raw.vans[van].bay), carriers, func(c: Carrier) -> void: log.append("load %d %s" % [who.call(c), van]))
+		barn.update(dt, carriers, "stand" if step % 2 == 0 else "market", stock, vans, deliveries)
+		stock.update(stands, carriers)
+		if not script.auto and step % int(script.pick) == 0:
+			for van: String in vans:
+				for order: Dictionary in deliveries.orders():
+					if deliveries.assign(order.id, van):
+						log.append("sent %d %s" % [order.id, van])
+		if step % int(script.basket) == 0:
+			log.append("basket " + ",".join(stock.take_basket("stand" if step % int(2 * script.basket) == 0 else "market")))
+		for back: Carrier in carriers:
+			back.update(dt)
+		if step % 120 == 0:
+			seen.append({
+				"stacks": carriers.map(func(c: Carrier) -> Array: return c.stack.duplicate()),
+				"supplies": state.supplies.duplicate(),
+				"plots": state.plots.duplicate(),
+				"deliveries": state.deliveries.duplicate(true),
+				"trips": vans.map(func(v: String) -> float: return deliveries.trip_progress(v, now)),
+				"grown": crops.plots.map(func(p: Crops.Plot) -> float: return crops.growth(p, now)),
+				"log": log.duplicate(),
+			})
+			log.clear()
+	return seen
+
+
+func _walkups(a: Array) -> Variant:
+	var script: Dictionary = a[0]
+	var state := GameState.new()
+	var log: Array = []
+	var clock := [0]
+	var served := func(v: WalkUps.Visitor, c: WalkUps.Counter) -> void: log.append([clock[0], "served", c.id, v.patience, v.base_pay, v.manual])
+	var walkups := WalkUps.new(_farm(), state, Data.tuning.villagers, func() -> float: return 0.2, func() -> float: return script.patience, served, func(v: WalkUps.Visitor) -> void: log.append([clock[0], "left", v.at.x]), _drawing(script.randoms))
+	walkups.add_counter("stand", "stand")
+	walkups.park_first()
+	walkups.stocked = func(c: WalkUps.Counter) -> bool: return c.id != "stand" or clock[0] < script.dry[0] or clock[0] >= script.dry[1]
+	if script.rush > 1:
+		walkups.rush = {"dirt": "dusty", "payMultiplier": script.rush}
+	var seen := []
+	for step in int(script.steps):
+		clock[0] = step
+		if step == 3000:
+			walkups.add_counter("market", "stall")
+		walkups.vehicles.clear()
+		if step >= script.carAt[0] and step < script.carAt[1]:
+			walkups.vehicles.append(Geo.rect_of(script.car))
+		var w: Array = script.work.filter(func(o: Array) -> bool: return step >= o[0] and step < o[1])[0]
+		var busy := walkups.update(script.dt, func(c: WalkUps.Counter) -> Dictionary: return {"rate": w[2 if c.id == "stand" else 3], "by_player": w[4] == 1.0})
+		if step % 100 == 0:
+			seen.append([busy, walkups.counters.map(func(c: WalkUps.Counter) -> Array: return [c.line.size(), c.coming]), walkups.visitors.map(func(v: WalkUps.Visitor) -> Array: return [v.at.x, v.at.y, v.state, v.patience, v.progress]), log.duplicate()])
+			log.clear()
+	return seen
+
+
+func _drive_seconds(a: Array) -> Variant:
+	return FarmTraffic.new(func() -> Array: return [], _farm().raw.narrows).seconds(FarmTraffic.legs_of(a[1]), a[2])
+
+
+func _farm_traffic(a: Array) -> Variant:
+	var drives: Dictionary = a[0]
+	var people: Array = a[2]
+	var clock := [0]
+	var where := func() -> Array:
+		return people.map(func(w: Array) -> Vector2: return _pt(w[0]).lerp(_pt(w[1]), absf(fmod(clock[0] / w[2], 2.0) - 1.0)))
+	var traffic := FarmTraffic.new(where, a[1])
+	var legs := {}
+	for name: String in drives:
+		traffic.add(name, drives[name].size[0], drives[name].size[1])
+		legs[name] = FarmTraffic.legs_of(drives[name].legs)
+	var seen := []
+	for step in 3600:
+		clock[0] = step
+		traffic.tick()
+		for driver in traffic.drivers:
+			var d: Dictionary = drives[driver.id]
+			if d.at.has(float(step)):
+				traffic.plan(driver, legs[driver.id], d.speed, d.claim)
+			if driver.visible and traffic.drive(driver, 0.05):
+				traffic.hide(driver)
+		if step % 30 == 0:
+			seen.append([traffic.drivers.map(func(d: FarmTraffic.Driver) -> Array: return [d.position.x, d.position.y, sin(d.facing), cos(d.facing), d.speed, d.signal_side] if d.visible else []), traffic.clear(traffic.drivers[4], legs.pickupBack)])
+	return seen

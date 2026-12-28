@@ -49,6 +49,8 @@ var mart_zone := Rect2()
 var mart_queue: Array[Vector2] = []
 ## Station sizes by kind (bay, station, tunnel, garage, pump): Vector2(width, length).
 var sizes: Dictionary = {}
+## A farm's fields by pad id: the middles of their plots.
+var fields: Dictionary = {}
 
 
 func _init(d: Dictionary) -> void:
@@ -98,6 +100,9 @@ func _init(d: Dictionary) -> void:
 		if d.has(kind):
 			sizes[kind] = Vector2(d[kind].width, d[kind].length)
 	forecourt = d.get("forecourt", {})
+	var field_data: Dictionary = d.get("fields", {})
+	for id in field_data:
+		fields[id] = field_data[id].plots.map(func(p: Dictionary) -> Vector2: return Geo.point(p))
 	if d.has("mart"):
 		mart_counter = Geo.point(d.mart.counter)
 		mart_zone = Geo.rect_of(d.mart.zone)

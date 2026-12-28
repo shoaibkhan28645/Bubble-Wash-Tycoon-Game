@@ -437,13 +437,47 @@ const CAR_ROOM := 0.15
 
 ## A car just in front of someone walking from `at` towards `next` (not one they're already standing in).
 static func car_ahead(at: Vector2, next: Vector2, cars: Array[Rect2]) -> bool:
+	return car_in(at, next, cars) >= 0
+
+
+## Which car (its footprint's place in `cars`) is just in front of someone walking from `at` towards `next`, or -1.
+static func car_in(at: Vector2, next: Vector2, cars: Array[Rect2]) -> int:
+	if cars.is_empty():
+		return -1
 	var d := next - at
 	var length := d.length()
 	if length < 1e-4:
-		return false
+		return -1
 	var probe := at + d / length * minf(WALKER_LOOK, length)
-	for r in cars:
-		var grown := r.grow(CAR_ROOM)
+	for i in cars.size():
+		var grown := cars[i].grow(CAR_ROOM)
 		if Geo.inside(probe, grown) and not Geo.inside(at, grown):
-			return true
-	return false
+			return i
+	return -1
+
+
+## The way round a car (its footprint, `room` clear of it) from `at` to `to`: by its nearest corner, or two, whichever
+## way is shorter. Empty if the straight way doesn't go through it.
+static func around_car(at: Vector2, to: Vector2, car: Rect2, room := 0.55) -> Array[Vector2]:
+	var best: Array[Vector2] = []
+	var r := car.grow(room)
+	var inner := car.grow(room * 0.8)
+	if not Geo.crosses(at, to, inner):
+		return best
+	var corners: Array[Vector2] = [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+	var shortest := INF
+	for i in 4:
+		var a := corners[i]
+		var b := corners[(i + 1) % 4]
+		for way: Array in [[a], [a, b], [b, a]]:
+			var length := 0.0
+			var from := at
+			var clear := true
+			for p: Vector2 in way + [to]:
+				clear = clear and not Geo.crosses(from, p, inner)
+				length += from.distance_to(p)
+				from = p
+			if clear and length < shortest:
+				shortest = length
+				best.assign(way)
+	return best

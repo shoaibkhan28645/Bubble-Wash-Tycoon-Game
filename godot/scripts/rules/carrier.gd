@@ -7,6 +7,8 @@ extends RefCounted
 var stack: Array[String] = []
 ## Seconds until the next item can be picked up or handed over.
 var timer := 0.0
+## () -> float: how fast they pick and pack (a farm's crops, eggs...).
+var hand_speed: Callable = func() -> float: return 1.0
 ## () -> Vector2: where they are; () -> int: how much they can carry.
 var _where: Callable
 var _capacity: Callable

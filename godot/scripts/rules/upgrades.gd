@@ -15,6 +15,13 @@ const TITLES := {
 	"tunnel": "Brush tunnel",
 	"garage": "Detailing garage",
 	"mart": "Mini-Mart",
+	"stand": "Farm stand",
+	"field1": "Fields",
+	"well": "Farm crew",
+	"henhouse": "Hen house",
+	"cowbarn": "Cow barn",
+	"van": "Delivery yard",
+	"bakery": "Bakery and market",
 }
 ## Staff targets get their role in front of the upgrade name; the pumps (one panel for both) their number.
 const STAFF_NAMES := {
@@ -27,6 +34,17 @@ const STAFF_NAMES := {
 	"clerk": "Shop clerk",
 	"cashier": "Cashier",
 	"valet": "Valet",
+	"standhand": "Stand helper",
+	"farmhand": "Farmhand",
+	"eggcollector": "Egg collector",
+	"milker": "Milker",
+	"van": "Farm van",
+	"tanker": "Milk tanker",
+	"baker": "Baker",
+	"market": "Market",
+	"marketstaff": "Market staff",
+	"field1": "Vegetables",
+	"field2": "Corn",
 }
 ## The staff room opens once the register is built (minute 2).
 const STAFF_ROOM_AFTER := "register"

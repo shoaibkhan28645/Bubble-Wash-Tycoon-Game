@@ -19,6 +19,7 @@ import { claimContract, countTask, refreshBoard, tasksFor } from '../src/systems
 import { checkGoals, goalProgress } from '../src/systems/townGoals';
 import { town, SHOP } from '../src/core/config';
 import { ROADSIDE } from '../src/core/towns';
+import { WILLOWBROOK } from '../src/core/willowbrook';
 import { Pedestrians } from '../src/systems/pedestrians';
 import { benchSeats } from '../src/systems/waitingDrivers';
 import { basePay, JobBoard, roundPay, secondsToNext, streakMultiplier, type JobSpot } from '../src/systems/jobs';
@@ -47,6 +48,14 @@ import { parseSave, serialize } from '../src/core/migrate';
 import { finishGems, halveBuild, secondsLeft, soonestBuild } from '../src/systems/construction';
 import { IncomeTracker, offlineEarnings } from '../src/systems/offline';
 import { backgroundIncome, empireOfflineEarnings } from '../src/core/empire';
+import { Crops, StandStock, type CrateCarrier, type GoodId } from '../src/systems/crops';
+import { ANIMALS, Livestock } from '../src/systems/animals';
+import { BarnStore } from '../src/systems/barn';
+import { Bakery } from '../src/systems/bakery';
+import { Deliveries } from '../src/systems/deliveries';
+import { WalkUps } from '../src/systems/walkups';
+import { FarmTraffic, type LegPlan } from '../src/systems/farmTraffic';
+import { aroundCar, carIn } from '../src/systems/roadRules';
 
 type Case = { args: unknown[]; expect: unknown };
 const out: Record<string, Case[]> = {};
@@ -649,6 +658,239 @@ for (const key of ['bay1.speed', 'bay2.queue', 'soap.storage', 'player.carry', '
       }
     }
     add('strollers', [randoms, parked], seen);
+  }
+}
+
+// Walking round a vehicle in the way.
+{
+  const cars = [
+    { minX: 1, maxX: 3, minZ: -10, maxZ: -5.8 },
+    { minX: 13.5, maxX: 17.7, minZ: 6.8, maxZ: 8.8 },
+  ];
+  const ways: [Point, Point][] = [
+    [{ x: 0.6, z: -8 }, { x: 6, z: -8 }],
+    [{ x: 2, z: -11 }, { x: 2, z: 0 }],
+    [{ x: 0, z: -4 }, { x: 5, z: -12 }],
+    [{ x: 12, z: 7.8 }, { x: 25, z: 8.4 }],
+    [{ x: 15, z: 5 }, { x: 15.2, z: 12 }],
+    [{ x: 20, z: 20 }, { x: 25, z: 21 }],
+    [{ x: 0.7, z: -7 }, { x: 0.8, z: -9 }],
+  ];
+  for (const [at, to] of ways) {
+    const hit = carIn(at, to, cars);
+    add('car_in', [[at.x, at.z], [to.x, to.z], cars], hit ? cars.indexOf(hit) : -1);
+    for (const car of cars) add('around_car', [[at.x, at.z], [to.x, to.z], car], aroundCar(at, to, car).map((p) => [p.x, p.z]));
+  }
+}
+
+// The farm's stores and growing things, all at once: two people carrying goods about to a timetable (who's where, for
+// how many steps), with the clock running faster than they walk so crops ripen, hens lay and orders run out.
+class Back {
+  stack: GoodId[] = [];
+  timer = 0;
+  position: Point = { x: 0, z: 0 };
+  constructor(
+    private readonly most: number,
+    private readonly speed: number,
+  ) {}
+  handSpeed = (): number => this.speed;
+  capacity = (): number => this.most;
+  get full(): boolean {
+    return this.stack.length >= this.most;
+  }
+  count(good: GoodId): number {
+    return this.stack.filter((g) => g === good).length;
+  }
+  push(good: GoodId): void {
+    this.stack.push(good);
+  }
+  remove(good: GoodId): boolean {
+    const i = this.stack.lastIndexOf(good);
+    if (i < 0) return false;
+    this.stack.splice(i, 1);
+    return true;
+  }
+}
+const seeded = (start: number, n = 1000): number[] => {
+  let seed = start;
+  return Array.from({ length: n }, () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+};
+{
+  const { layout } = WILLOWBROOK;
+  const mid = (r: { minX: number; maxX: number; minZ: number; maxZ: number }): number[] => [(r.minX + r.maxX) / 2, (r.minZ + r.maxZ) / 2];
+  const spots: Record<string, number[]> = {
+    stand: mid(layout.counters.stand!.zone),
+    market: mid(layout.counters.market!.zone),
+    barn: mid(layout.machines.barnDoor),
+    eggs: mid(layout.pens.henhouse!.zone),
+    milk: mid(layout.pens.cowbarn!.zone),
+    feed: mid(layout.feeders.feedstore!.zone),
+    bread: mid(layout.bakery.zone),
+    van: mid(layout.vans.van!.bay),
+    tanker: mid(layout.vans.tanker!.bay),
+    nowhere: [0, 0],
+  };
+  for (const [field, { plots }] of Object.entries(layout.fields)) plots.forEach((p, i) => (spots[`${field}.${i}`] = [p.x + 0.4, p.z - 0.3]));
+  const first = ['field1.0', 'field1.1', 'field1.2', 'field1.3', 'stand', 'eggs', 'stand', 'milk', 'tanker', 'field2.0', 'field2.1', 'field2.2', 'feed', 'field2.3', 'field2.4', 'barn', 'orchard.0', 'orchard.1', 'barn', 'bread', 'van', 'market', 'nowhere'];
+  const second = ['field2.5', 'field2.4', 'field2.3', 'barn', 'orchard.5', 'orchard.4', 'orchard.3', 'barn', 'milk', 'milk', 'tanker', 'stand', 'eggs', 'eggs', 'van', 'field2.0', 'field2.1', 'barn', 'bread', 'bread', 'van', 'market', 'field1.5', 'field1.4', 'stand'];
+  const tour = (names: string[], seconds: number): [number, number, number][] => names.map((n) => [spots[n]![0]!, spots[n]![1]!, Math.round(seconds * 20)]);
+  // Saturday the 13th of December 2025 at noon (the county fair is on), a Tuesday, and just before midnight.
+  const starts = [Date.UTC(2025, 11, 13, 12), Date.UTC(2025, 11, 9, 9, 30), Date.UTC(2025, 11, 12, 23, 58)];
+  for (const [n, start] of starts.entries()) {
+    const auto = n !== 1;
+    const script = {
+      start,
+      auto,
+      randoms: seeded(4321 + n),
+      tours: [tour(first, n === 2 ? 3 : 5), tour(second, 4)],
+      most: [n === 0 ? 3 : 6, 4],
+      speeds: [1, 1.2],
+      // Clock seconds that pass in one second of walking about; and a night away after so many steps.
+      rate: n === 2 ? 1 : 4,
+      steps: 4800,
+      away: [2400, 7 * 3600_000 * (n + 1)],
+      // Orders the hero gives the vans on the board (when nobody drives): every so many steps, the first that fits.
+      pick: 100,
+      basket: 90,
+    };
+    const state = newGame();
+    const backs = script.most.map((m, i) => new Back(m, script.speeds[i]!));
+    const carriers = backs as unknown as CrateCarrier[];
+    let drawn = 0;
+    const rand = (): number => script.randoms[drawn++ % script.randoms.length]!;
+    const log: string[] = [];
+    const who = (c: CrateCarrier): number => carriers.indexOf(c);
+    const crops = new Crops(state, layout, (field) => (field === 'orchard' ? 1.5 : 1.25), (c, plot) => log.push(`pick ${who(c)} ${plot.id}`));
+    crops.addField('field1', 'veg');
+    crops.addField('field2', 'corn');
+    crops.addField('orchard', 'apple');
+    let now = start;
+    const livestock = new Livestock(state, layout, (pen) => (pen === 'henhouse' ? 6 : 2), (c, pen) => log.push(`pack ${who(c)} ${pen.id}`), (c) => log.push(`feed ${who(c)}`));
+    livestock.addPen('henhouse', now);
+    livestock.addPen('cowbarn', now);
+    livestock.addFeeder('feedstore');
+    const stock = new StandStock(state, () => 2, (c, id) => log.push(`drop ${who(c)} ${id}`));
+    const barn = new BarnStore(state, layout.machines.barnDoor, () => 40);
+    const bakery = new Bakery(state, layout.bakery, barn, () => 1.25, (c, good) => log.push(`bake ${who(c)} ${good}`));
+    bakery.start(now);
+    barn.keep = (good) => (good === 'corn' || good === 'apple' ? TUNING.bakery.reserve : 0);
+    const vans = ['van', 'tanker'];
+    const deliveries = new Deliveries(state, () => vans, () => ['veg', 'corn', 'eggs', 'milk', 'apple', 'bread', 'pie'], () => script.auto, (order, van) => log.push(`paid ${order.pay} ${van}`), rand);
+    deliveries.onHand = (good) => barn.count(good) + bakery.made(good) + (good === 'eggs' ? livestock.packs('henhouse') : 0) + (good === 'milk' ? livestock.packs('cowbarn') : 0) + crops.plots.filter((p) => p.crop === good && crops.ripe(p, now)).length;
+    deliveries.onDropped = (order) => log.push(`dropped ${order.good} ${order.loaded} ${barn.store(order.good as GoodId, order.loaded)}`);
+    deliveries.tripScale = (van) => (van === 'van' ? 0.9 : 1);
+    const stands = ['stand', 'market'].map((id) => ({ id, zone: layout.counters[id]!.zone }));
+    const at = backs.map(() => ({ i: 0, left: 0 }));
+    const seen: unknown[] = [];
+    for (let step = 0; step < script.steps; step++) {
+      const dt = 0.05;
+      now += dt * 1000 * script.rate + (step === script.away[0] ? script.away[1]! : 0);
+      backs.forEach((back, b) => {
+        const tourOf = script.tours[b]!;
+        const spot = tourOf[at[b]!.i % tourOf.length]!;
+        back.position = { x: spot[0], z: spot[1] };
+        if (++at[b]!.left >= spot[2]) at[b] = { i: at[b]!.i + 1, left: 0 };
+      });
+      crops.update(dt, now, carriers);
+      livestock.update(dt, now, carriers);
+      bakery.update(dt, now, carriers);
+      deliveries.update(now);
+      for (const van of vans) deliveries.load(van, layout.vans[van]!.bay, carriers, (c) => log.push(`load ${who(c)} ${van}`));
+      barn.update(dt, carriers, new Set(), { id: step % 2 === 0 ? 'stand' : 'market', stock }, vans.map((v) => ({ wants: () => deliveries.wants(v), fill: () => deliveries.fill(v) })));
+      stock.update(stands, carriers);
+      if (!script.auto && step % script.pick === 0) {
+        for (const van of vans) for (const order of deliveries.orders) if (deliveries.assign(order.id, van)) log.push(`sent ${order.id} ${van}`);
+      }
+      if (step % script.basket === 0) log.push(`basket ${stock.takeBasket(step % (2 * script.basket) === 0 ? 'stand' : 'market').join(',')}`);
+      for (const back of backs) back.timer = Math.max(0, back.timer - dt);
+      if (step % 120 === 0) {
+        const s = { stacks: backs.map((b) => [...b.stack]), supplies: { ...state.supplies }, plots: { ...state.plots }, deliveries: state.deliveries, trips: vans.map((v) => deliveries.tripProgress(v, now) ?? -1), grown: crops.plots.map((p) => crops.growth(p, now)), log: log.splice(0) };
+        seen.push(JSON.parse(JSON.stringify(s)));
+      }
+    }
+    add('farm_stores', [script], seen);
+  }
+}
+
+// Villagers at the stand and the market: who comes, lines up, is served or gives up, with the counters worked now and
+// then, a vehicle crossing the way in, and the stand running out for a while.
+{
+  const { layout } = WILLOWBROOK;
+  for (const [n, start] of [99, 31337].entries()) {
+    const script = {
+      randoms: seeded(start),
+      steps: 9600,
+      // (Not a step the gaps in a line are whole numbers of, or rounding decides which frame someone gets there.)
+      dt: 0.047,
+      rush: n === 1 ? 2 : 1,
+      patience: n === 0 ? 0.25 : -0.6,
+      // [from step, to step, how hard each counter is worked, by the hero]
+      work: [[0, 1200, 0, 0, 0], [1200, 4000, 1, 0.8, 1], [4000, 6500, 0.4, 0, 0], [6500, 9600, 1.1, 1, 0]],
+      dry: [5000, 5600],
+      car: { minX: 2.7, maxX: 4.7, minZ: -15, maxZ: -12.5 },
+      carAt: [2000, 3500],
+    };
+    const state = newGame();
+    let drawn = 0;
+    let step = 0;
+    const rand = (): number => script.randoms[drawn++ % script.randoms.length]!;
+    const log: unknown[] = [];
+    const walkups = new WalkUps(layout, state, TUNING.villagers as never, () => 0.2, () => script.patience, null, ({ visitor, counter }) => log.push([step, 'served', counter.id, visitor.patience, visitor.basePay, visitor.manual]), (visitor) => log.push([step, 'left', visitor.at.x]), rand);
+    walkups.addCounter('stand', 'stand', null);
+    walkups.open = true;
+    walkups.parkFirst();
+    walkups.stocked = (c) => c.id !== 'stand' || step < script.dry[0]! || step >= script.dry[1]!;
+    walkups.vehicles = () => (step >= script.carAt[0]! && step < script.carAt[1]! ? [script.car] : []);
+    if (script.rush > 1) walkups.rush = { dirt: 'dusty', payMultiplier: script.rush };
+    const states = ['arriving', 'queued', 'waiting', 'leaving', 'angry'];
+    const seen: unknown[] = [];
+    for (; step < script.steps; step++) {
+      if (step === 3000) walkups.addCounter('market', 'stall', null);
+      const w = script.work.find(([from, to]) => step >= from! && step < to!)!;
+      const busy = walkups.update(script.dt, (c) => ({ rate: w[c.id === 'stand' ? 2 : 3]!, byPlayer: w[4] === 1 }));
+      if (step % 100 === 0) seen.push([busy, walkups.counters.map((c) => [c.line.length, c.coming]), walkups.visitors.map((v) => [v.at.x, v.at.z, states.indexOf(v.state), v.patience, v.progress]), log.splice(0)]);
+    }
+    add('walkups', [script], seen);
+  }
+}
+
+// The farm's vehicles sharing its tracks: the van and the tanker out and home, the pickup to the barn and back, the
+// feed truck's visit, with people walking in front of them.
+{
+  const { layout } = WILLOWBROOK;
+  const leg = (path: Point[]): LegPlan[] => [{ path }];
+  const drives: Record<string, { size: [number, number]; legs: LegPlan[]; speed: number; claim: boolean; at: number[] }> = {
+    van: { size: [4.16, 1.85], legs: [{ path: layout.vans.van!.route, through: true }], speed: 0, claim: false, at: [0, 900] },
+    vanBack: { size: [4.16, 1.85], legs: leg(layout.vans.van!.back), speed: 7, claim: false, at: [300, 1500] },
+    tanker: { size: [5.73, 1.95], legs: [{ path: layout.vans.tanker!.route, through: true }], speed: 0, claim: false, at: [20, 1100] },
+    tankerBack: { size: [5.73, 1.95], legs: leg(layout.vans.tanker!.back), speed: 7, claim: false, at: [250, 1450] },
+    pickup: { size: [3.85, 1.8], legs: leg(layout.machines.pickupOut), speed: 0, claim: true, at: [10, 1000] },
+    pickupBack: { size: [3.85, 1.8], legs: layout.machines.pickupBack, speed: 0, claim: true, at: [420, 1700] },
+    feedtruck: { size: [5.03, 2.0], legs: layout.machines.feedTruckVisit, speed: 7, claim: false, at: [60, 1200] },
+  };
+  for (const [name, d] of Object.entries(drives)) add('drive_seconds', [name, d.legs, d.speed], new FarmTraffic(() => [], layout.narrows).seconds(d.legs, d.speed));
+  // People to and fro across the tracks: [from, to, steps each way].
+  const walkers: [number[], number[], number][] = [[[0, -8.4], [4.6, -8.2], 60], [[2.4, -14], [2.2, 4], 260], [[7, 5.4], [7.2, 9], 75], [[34, 0], [28, 7.8], 130]];
+  for (const people of [[], walkers]) {
+    let step = 0;
+    const where = (): Point[] =>
+      people.map(([a, b, n]) => {
+        const k = Math.abs(((step / n) % 2) - 1);
+        return { x: a[0]! + (b[0]! - a[0]!) * k, z: a[1]! + (b[1]! - a[1]!) * k };
+      });
+    const traffic = new FarmTraffic(where, layout.narrows);
+    const drivers = Object.fromEntries(Object.entries(drives).map(([name, d]) => [name, traffic.add(name, ...d.size)]));
+    const seen: unknown[] = [];
+    for (; step < 3600; step++) {
+      traffic.tick();
+      for (const [name, d] of Object.entries(drives)) {
+        const driver = drivers[name]!;
+        if (d.at.includes(step)) traffic.plan(driver, d.legs, d.speed, d.claim);
+        if (driver.visible && traffic.drive(driver, 0.05)) traffic.hide(driver);
+      }
+      if (step % 30 === 0) seen.push([traffic.drivers.map((d) => (d.visible ? [d.position.x, d.position.z, Math.sin(d.facing), Math.cos(d.facing), d.speed, d.signal] : [])), traffic.clear(drivers.pickup!, layout.machines.pickupBack)]);
+    }
+    add('farm_traffic', [drives, layout.narrows, people], seen);
   }
 }
 
