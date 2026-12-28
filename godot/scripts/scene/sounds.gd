@@ -14,6 +14,8 @@ var _last := {}
 var _voices: Array[AudioStreamPlayer] = []
 var _music := AudioStreamPlayer.new()
 var _music_tween: Tween
+## Tracks looping quietly under everything (the rain, a music box): name -> AudioStreamPlayer.
+var _loops := {}
 var _time := 0.0
 var _squeak_in := 0.0
 var _spray_in := 0.3
@@ -48,6 +50,31 @@ func music(its_track: String) -> void:
 	_music.stream = stream
 	_music.volume_db = linear_to_db(_def.music.volume * t.get("volume", 1.0))
 	_music.play()
+
+
+## Keeps a track looping at a level (0..1; 0: silent), easing to it.
+func loop(its_track: String, level: float) -> void:
+	var player: AudioStreamPlayer = _loops.get(its_track)
+	if player == null:
+		if level <= 0.01:
+			return
+		var t: Dictionary = _def.tracks.get(its_track, {})
+		var stream := _stream(t.file) as AudioStreamMP3 if not t.is_empty() else null
+		if stream == null:
+			return
+		stream.loop = true
+		player = AudioStreamPlayer.new()
+		player.stream = stream
+		player.volume_linear = 0.0
+		add_child(player)
+		player.play()
+		_loops[its_track] = player
+	var to: float = _def.tracks[its_track].get("volume", 1.0) * _def.sfxVolume * clampf(level, 0.0, 1.0)
+	player.volume_linear += (to - player.volume_linear) * minf(1.0, get_process_delta_time() / 0.3)
+	# (Silent, it's stopped: it needn't be decoded.)
+	var on := to > 0.0 or player.volume_linear > 0.005
+	if player.playing != on:
+		player.playing = on
 
 
 func play(name: String, level := 1.0) -> void:

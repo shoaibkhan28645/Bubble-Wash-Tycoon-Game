@@ -34,9 +34,26 @@ enabled=PackedStringArray("res://addons/tycoon_services/plugin.cfg")
 
 common/default_scroll_deadzone=16
 
+[importer_defaults]
+
+scene={
+"nodes/use_node_type_suffixes": false
+}
+
 [input_devices]
 
 pointing/emulate_touch_from_mouse=true
+
+[shader_globals]
+
+night={
+"type": "float",
+"value": 0.0
+}
+evening={
+"type": "float",
+"value": 0.0
+}
 
 [rendering]
 

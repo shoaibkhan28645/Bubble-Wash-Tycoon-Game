@@ -122,8 +122,12 @@ func _ready() -> void:
 		if test_run and arg.begins_with("--hero=") and travelled.is_empty():
 			var at := arg.trim_prefix("--hero=").split_floats(",")
 			rules.hero.position = Vector2(at[0], at[1])
+		if test_run and rules is ParkRules:
+			_set_scene(rules, arg)
 	ui.add_child(labels)
 	town = TownView.of(rules, look, labels, particles)
+	town.camera = camera
+	town.sounds = sounds
 	var land := (load(TownView.land(state.current_town) + ".glb") as PackedScene).instantiate() as Node3D
 	town.prepare_land(land)
 	add_child(land)
@@ -643,7 +647,7 @@ func _process(delta: float) -> void:
 	_lap("props")
 	marks.update(dt)
 	rig.set_area(rules.camera_area)
-	rig.update(dt, h.position)
+	rig.update(dt, town.focus(h.position))
 	if _eye != Vector3.ZERO:
 		rig.look_from(Vector2(_eye.x, _eye.y), _eye.z)
 	labels.place(camera, _view_scale())
@@ -872,6 +876,8 @@ func _show_helpers() -> void:
 		var view: PersonView = _helpers.get(helper)
 		if view == null:
 			view = PersonView.staff(helper.role, look)
+			town.dress(helper.role, view)
+			view.waved = helper.waves
 			add_child(view)
 			dresser.add_staff(view)
 			view.hold(_off("people"))
@@ -879,6 +885,9 @@ func _show_helpers() -> void:
 			_helpers[helper] = view
 		var scrubbing := (helper.working != null or helper.acting > 0.0) and helper.ground_speed < PersonView.STANDING
 		view.holding = helper.holding
+		if view.waved != helper.waves:
+			view.waved = helper.waves
+			view.cheer()
 		view.show_at(helper.position, helper.heading, helper.ground_speed, scrubbing)
 		_show_bubble(helper)
 
@@ -1063,6 +1072,25 @@ func _start_with(args: PackedStringArray) -> void:
 			state.cash = arg.trim_prefix("--cash=").to_float()
 
 
+## In the park, `--day=245` starts at that many seconds into its day (night is 220 to 270 of 280), `--storm` in a
+## storm, `--festival` on a festival weekend with the parade due, `--trip` with the school bus on its way,
+## `--fill` with every seat taken.
+static func _set_scene(park: ParkRules, arg: String) -> void:
+	if arg.begins_with("--day="):
+		park.day_time = arg.trim_prefix("--day=").to_float()
+	match arg:
+		"--storm":
+			park.storm_left = Data.tuning.park.storm.seconds
+		"--festival":
+			park.festival_forced = true
+			park.parade_due = true
+		"--trip":
+			park.school_bus.send()
+		"--fill":
+			for ride in park.crowd.rides:
+				park.crowd.seat_everyone(ride)
+
+
 ## Has pads of the town `there` is in built already ("all", or a comma-separated list), and its first steps learnt.
 static func _build_there(there: GameState, ids: String) -> void:
 	Data.use_town(there.current_town)
@@ -1071,5 +1099,5 @@ static func _build_there(there: GameState, ids: String) -> void:
 			there.unlocked.append(pad.id)
 	for name in ["washed", "collected", "supplied", "upgraded", "fueled"]:
 		there.flags.append(name)
-	for name in ["served", "stocked", "packed", "bottled", "baked", "sent"]:
+	for name in ["served", "stocked", "packed", "bottled", "baked", "sent", "launched", "fullhouse", "storm"]:
 		there.flags.append("%s:%s" % [name, there.current_town])

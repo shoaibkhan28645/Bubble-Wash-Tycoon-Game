@@ -16,6 +16,11 @@ static func rect_of(d: Dictionary) -> Rect2:
 	return rect(d.minX, d.maxX, d.minZ, d.maxZ)
 
 
+## The spot on the ground under a point.
+static func flat(p: Vector3) -> Vector2:
+	return Vector2(p.x, p.z)
+
+
 ## Inside or on the edge (the web game's insideRect; Rect2.has_point leaves out the far edges).
 static func inside(p: Vector2, r: Rect2) -> bool:
 	return p.x >= r.position.x and p.x <= r.end.x and p.y >= r.position.y and p.y <= r.end.y

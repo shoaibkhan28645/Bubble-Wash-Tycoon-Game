@@ -78,9 +78,9 @@ func add_pen(pen: Livestock.Pen, house: Vector2) -> void:
 	var kind: Dictionary = LOOKS[pen.animal]
 	var view := PenView.new()
 	view.pen = pen
-	var table := FarmModels.piece(kind.table)
+	var table := TownModels.piece(kind.table)
 	table.position = Vector3(pen.table.x, 0, pen.table.y)
-	var trough := FarmModels.piece("fm_trough")
+	var trough := TownModels.piece("fm_trough")
 	trough.position = Vector3(pen.trough.x, 0, pen.trough.y)
 	trough.scale = Vector3.ONE * kind.trough
 	view.fill = MeshInstance3D.new()

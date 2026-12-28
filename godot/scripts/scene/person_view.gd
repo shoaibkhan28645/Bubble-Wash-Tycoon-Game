@@ -17,7 +17,7 @@ const BLEND := 0.15
 ## Where a tool sits on the right arm's bone: at the end of the arm, a little in front.
 const HAND := Vector3(0, -0.21, 0.03)
 ## What each worker holds while working, by the pad that hires them (src/systems/staff.ts TOOLS).
-const STAFF_TOOLS := {"washer": "sponge", "dryerStaff": "towel", "garage": "polisher", "attendant": "nozzle", "manager": "clipboard", "farmhand": "can"}
+const STAFF_TOOLS := {"washer": "sponge", "dryerStaff": "towel", "garage": "polisher", "attendant": "nozzle", "manager": "clipboard", "farmhand": "can", "mechanic": "wrench", "janitor": "broom"}
 const TOOLS := {
 	"sponge": [{"box": Vector3(0.13, 0.07, 0.09), "color": "#ffd24a"}],
 	"towel": [{"box": Vector3(0.16, 0.03, 0.12), "color": "#7ee0c3"}],
@@ -45,7 +45,38 @@ const TOOLS := {
 	"soda": [
 		{"disc": [0.035, 0.1, 10], "color": "#e8423f", "at": Vector3(0, -0.02, 0)},
 		{"disc": [0.036, 0.015, 10], "color": "#d8dde4", "at": Vector3(0, 0.035, 0)}],
+	# Candy floss on its stick.
+	"floss": [
+		{"disc": [0.01, 0.2, 5], "color": "#ffffff", "at": Vector3(0, 0.02, 0)},
+		{"ball": [0.075, 8], "color": "#ff8fc8", "at": Vector3(0, 0.15, 0)},
+		{"ball": [0.05, 7], "color": "#ffb0d8", "at": Vector3(0.035, 0.19, 0.02)}],
+	# A plush bear won at ring toss.
+	"plush": [
+		{"ball": [0.085, 8], "color": "#c9a27a", "at": Vector3(0, 0.02, 0)},
+		{"ball": [0.065, 8], "color": "#c9a27a", "at": Vector3(0, 0.13, 0)},
+		{"ball": [0.025, 5], "color": "#c9a27a", "at": Vector3(-0.05, 0.19, 0)},
+		{"ball": [0.025, 5], "color": "#c9a27a", "at": Vector3(0.05, 0.19, 0)},
+		{"ball": [0.02, 5], "color": "#ff5fa8", "at": Vector3(0, 0.06, 0.08)}],
+	# A burger in its white box.
+	"burger": [
+		{"disc": [0.075, 0.035, 10], "color": "#e0a25a"},
+		{"disc": [0.08, 0.025, 10], "color": "#7a3f22", "at": Vector3(0, 0.03, 0)},
+		{"ball": [0.075, 8], "color": "#f0b062", "at": Vector3(0, 0.05, 0)},
+		{"box": Vector3(0.17, 0.06, 0.17), "color": "#ffffff", "at": Vector3(0, -0.01, 0)}],
+	"wrench": [
+		{"box": Vector3(0.04, 0.26, 0.02), "color": "#c9d2dc"},
+		{"box": Vector3(0.1, 0.05, 0.025), "color": "#c9d2dc", "at": Vector3(0, 0.14, 0)},
+		{"box": Vector3(0.05, 0.08, 0.04), "color": "#ff5c6c", "at": Vector3(0, -0.1, 0)}],
+	"broom": [
+		{"disc": [0.015, 0.8, 6], "color": "#c98a52", "at": Vector3(0, -0.15, 0)},
+		{"box": Vector3(0.2, 0.12, 0.08), "color": "#ffd24a", "at": Vector3(0, -0.58, 0)}],
+	"balloon": [
+		{"disc": [0.006, 0.62, 4], "color": "#ffffff", "at": Vector3(0, 0.3, 0)},
+		{"ball": [0.15, 10], "color": "#ff5fa8", "at": Vector3(0, 0.72, 0)},
+		{"ball": [0.03, 5], "color": "#ff5fa8", "at": Vector3(0, 0.56, 0)}],
 }
+## How far below a ride's seat a sitting person's feet are drawn, at their full size.
+const SIT_HIP := 0.04
 
 static var _scenes := {}
 static var _tool_meshes := {}
@@ -54,6 +85,14 @@ static var _tool_meshes := {}
 var holding := false
 ## Sitting down (on a bench), whatever the speed says.
 var seated := false
+## Up on something (a ride's platform): how high (metres).
+var up := 0.0
+## How big they're drawn next to a grown-up (a child's smaller).
+var size := 1.0
+## What they last bought (the scene puts it in their hand).
+var bought := ""
+## How many of their waves have been shown (the rules count them: a goodbye, the mascot's).
+var waved := 0
 
 var _model: Node3D
 var _player: AnimationPlayer
@@ -67,6 +106,9 @@ var _tool: MeshInstance3D
 var character: String
 var _hat: MeshInstance3D
 var _shape: ShaderMaterial
+var _shadow: Node3D
+var _riding := false
+var _resting := false
 
 
 ## `who`: a key of characters.json ("tycoon", "male-f-staff"...): models/people/character-<key>.glb. `tool`: what
@@ -82,9 +124,10 @@ func _init(who: String, look: Look, tool := "") -> void:
 	look.prepare(_model)
 	for m in _model.find_children("*", "GeometryInstance3D", true, false):
 		(m as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(BlobShadow.make(1.2, 1.2))
+	_shadow = BlobShadow.make(1.2, 1.2)
+	add_child(_shadow)
 	_player = _model.find_child("AnimationPlayer", true, false)
-	for name in ["idle", "walk", "sprint", "interact-right", "sit"]:
+	for name in ["idle", "walk", "sprint", "interact-right", "sit", "drive"]:
 		if _player and _player.has_animation(name):
 			_player.get_animation(name).loop_mode = Animation.LOOP_LINEAR
 	_play("idle", 1.0)
@@ -173,8 +216,11 @@ var _cheering := 0.0
 
 ## Puts the person where the rules say, facing that way, moving at `ground_speed` (m/s), scrubbing or not.
 func show_at(at: Vector2, heading: float, ground_speed: float, scrubbing := false, lean := Vector2.ZERO) -> void:
-	position = Vector3(at.x, 0, at.y)
-	rotation.y = heading
+	if _riding:
+		_riding = false
+		_shadow.visible = true
+	basis = Basis(Vector3.UP, heading).scaled(Vector3.ONE * size)
+	position = Vector3(at.x, up, at.y)
 	_lean = _lean.lerp(lean, 0.3)
 	_model.rotation = Vector3(_lean.x, 0, -_lean.y)
 	var moving := ground_speed > STANDING and not seated
@@ -193,6 +239,49 @@ func show_at(at: Vector2, heading: float, ground_speed: float, scrubbing := fals
 		_cheering -= get_process_delta_time()
 	else:
 		_play("interact-right" if scrubbing else "idle", 1.0)
+
+
+## On a ride's seat: `seat` is where it is and which way they face. `holding_on`: hands forward (to a horse's pole, a
+## wheel, the coaster's bar), or else in their lap.
+func ride_at(seat: Transform3D, holding_on: bool) -> void:
+	_riding = true
+	_shadow.visible = false
+	transform = seat * Transform3D(Basis.from_scale(Vector3.ONE * size), Vector3(0, -SIT_HIP * size, 0))
+	_model.rotation = Vector3.ZERO
+	if _tool != null:
+		_tool.visible = false
+	_gait = ""
+	_cheering = 0.0
+	_play("drive" if holding_on else "sit", 1.0)
+
+
+## Out of sight (off the screen, inside the haunted house): not drawn, and not animated either.
+func rest(on: bool) -> void:
+	if on == _resting:
+		return
+	_resting = on
+	visible = not on
+	if _player != null and not _held:
+		_player.active = not on
+
+
+## Pulls their own head in, under a costume's.
+func tuck_head() -> void:
+	var skeleton := _model.find_child("Skeleton3D", true, false) as Skeleton3D
+	if skeleton == null or skeleton.find_bone("head") < 0:
+		return
+	var tuck := HeadTuck.new()
+	tuck.bone = skeleton.find_bone("head")
+	skeleton.add_child(tuck)
+
+
+## Keeps a head next to nothing, whatever the animation does to it.
+class HeadTuck:
+	extends SkeletonModifier3D
+	var bone := 0
+
+	func _process_modification_with_delta(_delta: float) -> void:
+		get_skeleton().set_bone_pose_scale(bone, Vector3.ONE * 0.001)
 
 
 ## Freezes the person mid-pose (for the phone test), or lets them move again.

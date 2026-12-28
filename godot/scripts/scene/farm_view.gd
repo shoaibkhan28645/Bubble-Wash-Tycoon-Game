@@ -42,25 +42,6 @@ const BED := Vector3(0, 0.92, -0.85)
 const PAINT_EVERY := 0.5
 
 
-## A label over somewhere, white, or the colour that asks for something.
-class Tag:
-	var pin: WorldLabels.Pin
-	var pill := UiPill.new(Color.WHITE, 14, 9)
-	var asking := false
-
-	func say(text: String, asks := false) -> void:
-		pin.shown = text != ""
-		if text == "":
-			return
-		pill.say(text)
-		if asks != asking:
-			asking = asks
-			if asks:
-				pill.paint(Color("#fff1d6"), Color("#c9521f"), Color("#b4521f"))
-			else:
-				pill.paint(Color.WHITE)
-
-
 var _rules: FarmRules
 var _crops: CropsView
 var _pens: PensView
@@ -99,7 +80,7 @@ func begin() -> void:
 func _exit_tree() -> void:
 	FarmVehicle.let_go()
 	JointedModel.forget()
-	FarmModels.forget()
+	TownModels.forget()
 
 
 func prepare_land(land_model: Node3D) -> void:
@@ -170,7 +151,7 @@ func build(id: String) -> Node3D:
 		if pen != null:
 			_pens.add_pen(pen, _place(id))
 	if _rules.board_up and _board == null:
-		_board = FarmModels.piece("fm_orders")
+		_board = TownModels.piece("fm_orders")
 		var at := Geo.point(layout.raw.board)
 		_board.position = Vector3(at.x, 0, at.y)
 		add_child(_board)
@@ -178,7 +159,7 @@ func build(id: String) -> Node3D:
 		return _windmill(Geo.point(layout.raw.windmill))
 	if not BUILDINGS.has(id):
 		return null
-	var node := FarmModels.piece(BUILDINGS[id])
+	var node := TownModels.piece(BUILDINGS[id])
 	var at := _place(id)
 	node.position = Vector3(at.x, 0, at.y)
 	if SIGNS.has(id):
@@ -232,7 +213,7 @@ func job_thing(kind: String) -> Node3D:
 	return null
 
 
-func job_person(_i: int) -> PersonView:
+func job_person(_i: int, _child: bool) -> PersonView:
 	var villagers: Array = Data.characters.villagers
 	return PersonView.new(villagers[1 + int(_rules.state.counts.get("jobs", 0)) % (villagers.size() - 1)], look)
 
@@ -270,10 +251,10 @@ func _windmill(at: Vector2) -> Node3D:
 	var mill := Node3D.new()
 	mill.position = Vector3(at.x, -0.05, at.y)
 	mill.rotation.y = MILL_TURN
-	mill.add_child(FarmModels.piece("fm_windmill_fixed"))
+	mill.add_child(TownModels.piece("fm_windmill_fixed"))
 	_sails = Node3D.new()
 	_sails.position = HUB
-	var sails := FarmModels.piece("fm_sails")
+	var sails := TownModels.piece("fm_sails")
 	sails.position = -HUB
 	_sails.add_child(sails)
 	mill.add_child(_sails)
@@ -387,10 +368,9 @@ func _moo(at: Vector2) -> void:
 # --- What's in store ------------------------------------------------------------------------------------------------
 
 
-func _tag(id: String, at: Vector2, up: float) -> Tag:
+func _tag(id: String, at: Vector2, up: float) -> StockTag:
 	if not _tags.has(id):
-		var tag := Tag.new()
-		tag.pin = labels.add(tag.pill, Vector3(at.x, up, at.y))
+		var tag := StockTag.new(labels, Vector3(at.x, up, at.y))
 		_tags[id] = tag
 	return _tags[id]
 

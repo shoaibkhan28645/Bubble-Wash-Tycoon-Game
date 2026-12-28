@@ -11,14 +11,19 @@ const FONT_SIZE := 96
 const CORNERS: Array[Vector2] = [Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1), Vector2(1, -1)]
 
 
-## A sign `width` x `height` metres, facing +z.
-static func make(text: String, width: float, height: float, colour: Color, bubble := true) -> Node3D:
+## The words of the signs that light up after dark, painted a little grey by day (see `shine`).
+const BY_DAY := Color(0.8, 0.8, 0.82)
+
+
+## A sign `width` x `height` metres, facing +z. `lit`: it lights up after dark (Starlight Fun Park's).
+static func make(text: String, width: float, height: float, colour: Color, bubble := true, lit := false) -> Node3D:
 	var k := width / WIDE
 	var h := roundf(WIDE * height / width)
 	var group := Node3D.new()
 	var board := MeshInstance3D.new()
-	board.mesh = _board(Vector2(WIDE, h), k, colour, bubble)
-	board.material_override = Kit.toy
+	# (The board of a sign that lights up is marked with its colour's alpha: shaders/evening.gdshader.)
+	board.mesh = _board(Vector2(WIDE, h), k, Color(colour, 0.0) if lit else colour, bubble)
+	board.material_override = Kit.evening if lit else Kit.toy
 	group.add_child(board)
 	var lines := text.split("\n")
 	var longest := 1
@@ -30,14 +35,20 @@ static func make(text: String, width: float, height: float, colour: Color, bubbl
 	words.font = UiTheme.body
 	words.font_size = FONT_SIZE
 	words.outline_size = 0
-	words.modulate = Color.WHITE
-	words.shaded = true
+	words.modulate = BY_DAY if lit else Color.WHITE
+	words.shaded = not lit
+	words.name = "words"
 	words.pixel_size = size * k / FONT_SIZE
 	words.line_spacing = FONT_SIZE * 1.05 - words.font.get_height(FONT_SIZE)
 	words.position = Vector3(((150.0 if bubble else 128.0) - 128.0) * k, -2.0 * k, 0.02)
 	words.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	group.add_child(words)
 	return group
+
+
+## Lights a sign's words up (0 by day, 1 at night); its board does it by itself.
+static func shine(plate: Node3D, night: float) -> void:
+	(plate.get_node("words") as Label3D).modulate = BY_DAY.lerp(Color.WHITE, night)
 
 
 ## The board: a rounded rectangle 4 units in from the edge, with the bubble (a ring and its shine) just in front.

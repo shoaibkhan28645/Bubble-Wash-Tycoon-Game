@@ -1,17 +1,20 @@
 class_name TownView
 extends Node3D
 ## What one town adds to the scene every town shares (scripts/town_scene.gd): its buildings, who comes and goes there
-## and what they drive, what people carry, its music. RoadsideView is the car wash, FarmView is Willowbrook; each fills
-## in the functions below.
+## and what they drive, what people carry, its music. RoadsideView is the car wash, FarmView is Willowbrook, ParkView is
+## Starlight; each fills in the functions below.
 
 var look: Look
 var labels: WorldLabels
 var particles: Particles
+## What the town's seen through, and what plays its sounds (set by the scene once they're there).
+var camera: Camera3D = null
+var sounds: Sounds = null
 
 
 ## The drawing of the town these rules play.
 static func of(rules: TownRules, its_look: Look, its_labels: WorldLabels, its_particles: Particles) -> TownView:
-	var view: TownView = FarmView.new(rules) if rules is FarmRules else RoadsideView.new(rules)
+	var view: TownView = FarmView.new(rules) if rules is FarmRules else ParkView.new(rules) if rules is ParkRules else RoadsideView.new(rules)
 	view.look = its_look
 	view.labels = its_labels
 	view.particles = its_particles
@@ -83,9 +86,19 @@ func job_thing(_kind: String) -> Node3D:
 	return null
 
 
-## The `i`-th person a rush job is about.
-func job_person(i: int) -> PersonView:
+## The `i`-th person a rush job is about: someone lost (a `child`, where there are children), or someone waiting.
+func job_person(i: int, _child: bool) -> PersonView:
 	return VisitorsView.person(i, look)
+
+
+## Dresses up someone who works here (the park's mascot).
+func dress(_role: String, _person: PersonView) -> void:
+	pass
+
+
+## Where the camera looks, for a hero at `hero_at`.
+func focus(hero_at: Vector2) -> Vector2:
+	return hero_at
 
 
 ## Draws what the town will show later once behind the loading screen, around `ahead` (on `stage`).

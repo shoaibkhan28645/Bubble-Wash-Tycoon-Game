@@ -10,6 +10,9 @@ const GROUND_SHARE := 0.1
 ## Godot light energy per unit of three.js light intensity, measured by matching renders of the same view.
 const SUN_SCALE := 1.0 / 6.0
 const SKY_SCALE := 2.0 / 15.0
+## How dark the sun's shadows are: Godot adds the sunlight on top of the rest in the colours' own scale, so a full shadow
+## came out far darker than the web game's (0.46 of the ground's paint against 0.68).
+const SHADOW := 0.9
 ## The web game's cap on pixels per screen point on a phone (src/render/stage.ts).
 const MAX_PIXEL_RATIO := 1.5
 
@@ -34,6 +37,7 @@ var adaptive := AdaptiveResolution.new()
 var window := Vector2i.ZERO
 var _viewport: Viewport
 var _sun: DirectionalLight3D
+var _air: Environment
 ## The shadow map's size (pixels square).
 var shadow_map := 1024
 ## Every material with a texture, for the texture filtering switch.
@@ -56,6 +60,7 @@ func light(view: Dictionary, world: WorldEnvironment) -> void:
 	_sun.look_at_from_position(_vec(s.position), _vec(s.target), Vector3.UP)
 	_sun.light_color = Color(s.color)
 	_sun.light_energy = float(s.intensity) * SUN_SCALE
+	_sun.shadow_opacity = SHADOW
 	var sky: Dictionary = view.sky
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
@@ -71,8 +76,22 @@ func light(view: Dictionary, world: WorldEnvironment) -> void:
 		e.fog_depth_begin = view.fog.near
 		e.fog_depth_end = view.fog.far
 	world.environment = e
+	_air = e
 	for setting in pick:
 		apply(setting)
+
+
+## Another light over the town (Starlight's evening, its storm): {"sky" (the background and the fog), "fog_near",
+## "fog_far", "sky_light", "ground_light", "ambient", "sun", "strength"}, in the web game's own terms.
+func shift(to: Dictionary) -> void:
+	_air.background_color = to.sky
+	_air.fog_light_color = to.sky
+	_air.fog_depth_begin = to.fog_near
+	_air.fog_depth_end = to.fog_far
+	_air.ambient_light_color = (to.sky_light as Color).lerp(to.ground_light, GROUND_SHARE)
+	_air.ambient_light_energy = to.ambient * SKY_SCALE
+	_sun.light_color = to.sun
+	_sun.light_energy = to.strength * SUN_SCALE
 
 
 ## The web game's models are coloured per vertex, on white materials; Godot's glTF importer leaves vertex colours off,

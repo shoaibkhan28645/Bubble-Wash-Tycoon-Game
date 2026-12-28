@@ -117,7 +117,7 @@ func update(dt: float, now: float) -> void:
 func warm(stage: Node3D) -> void:
 	for crop: String in STAGES:
 		var m := MeshInstance3D.new()
-		m.mesh = FarmModels.mesh(STAGES[crop][2])
+		m.mesh = TownModels.mesh(STAGES[crop][2])
 		m.material_override = sway(SWAY[crop])
 		stage.add_child(m)
 
@@ -129,7 +129,7 @@ func _stand(model: String, crop: String) -> MultiMeshInstance3D:
 	if not _plants.has(model):
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = FarmModels.mesh(model)
+		mm.mesh = TownModels.mesh(model)
 		mm.instance_count = MOST
 		mm.visible_instance_count = 0
 		var node := MultiMeshInstance3D.new()

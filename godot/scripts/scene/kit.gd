@@ -7,6 +7,8 @@ class_name Kit
 static var toy: StandardMaterial3D = _toy(false)
 ## The same, unlit (the web game's MeshBasicMaterial: pads, bills and sparks in flight).
 static var flat: StandardMaterial3D = _toy(true)
+## The first, for Starlight Fun Park: its bulbs and signs light up after dark (shaders/evening.gdshader).
+static var evening: ShaderMaterial = _shaded("res://shaders/evening.gdshader")
 ## The first, for what the hero holds and carries (see in_front).
 static var toy_in_front: StandardMaterial3D = in_front(_toy(false))
 
@@ -18,6 +20,12 @@ static func _toy(unshaded: bool) -> StandardMaterial3D:
 	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	if unshaded:
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	return m
+
+
+static func _shaded(path: String) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load(path)
 	return m
 
 

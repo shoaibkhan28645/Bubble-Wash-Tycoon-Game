@@ -1,9 +1,13 @@
-class_name FarmModels
-## Willowbrook's Blender models (art/blender/farm.py), found by name: the buildings, the crops, the animals and what
-## drives there. Several share each file; each stands on its own origin once taken out.
+class_name TownModels
+## The Blender models of the towns after Roadside (art/blender/farm.py, park.py), found by name: the buildings, the crops,
+## the animals, the rides and what drives there. Several share each file; each stands on its own origin once taken out.
 
 const PATH := "res://models/buildings/%s.glb"
-const FILES := ["farm", "farm-village", "farm-props", "farm-poultry", "farm-dairy", "farm-vehicles", "farm-valley"]
+## Each town's files, by how its models' names begin.
+const FILES := {
+	"fm": ["farm", "farm-village", "farm-props", "farm-poultry", "farm-dairy", "farm-vehicles", "farm-valley"],
+	"pk": ["park", "park-midway", "park-lakeside", "park-thrills", "park-carousel", "park-teacups", "park-bumper", "park-swings", "park-boats", "park-haunted", "park-flume", "park-coaster", "park-wheel"],
+}
 
 static var _files := {}
 static var _pieces := {}
@@ -12,8 +16,8 @@ static var _meshes := {}
 
 ## The model called `piece`, as it lies in its file (kept: copy it before moving anything).
 static func original(piece: String) -> Node3D:
-	if _pieces.is_empty():
-		for file: String in FILES:
+	if not _pieces.has(piece):
+		for file: String in FILES[piece.left(2)]:
 			var path := PATH % file
 			var asked := ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE
 			_files[file] = ((ResourceLoader.load_threaded_get(path) if asked else load(path)) as PackedScene).instantiate()
@@ -22,34 +26,46 @@ static func original(piece: String) -> Node3D:
 	return _pieces[piece]
 
 
-## A copy of a model that stands still, in the shared toy paint.
-static func piece(name: String) -> Node3D:
+## A copy of a model that stands still, in the shared toy paint (or `paint`).
+static func piece(name: String, paint: Material = Kit.toy) -> Node3D:
 	var copy := original(name).duplicate() as Node3D
 	copy.transform = Transform3D.IDENTITY
 	for m: MeshInstance3D in copy.find_children("*", "MeshInstance3D", true, false):
-		m.material_override = Kit.toy
+		m.material_override = paint
 	return copy
 
 
-## A model's shape, all in one mesh about its own origin (for drawing many of it at once).
-static func mesh(name: String) -> ArrayMesh:
-	if not _meshes.has(name):
+## A model's shape, all in one mesh about its own origin (for drawing many of it at once); or one `part` of it, about
+## that part's.
+static func mesh(name: String, part := "") -> ArrayMesh:
+	var key := part if part != "" else name
+	if not _meshes.has(key):
 		var joined := Shape.new()
 		var root := original(name)
+		if part != "":
+			root = root.get_node(NodePath(part)) as Node3D
 		for m: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 			joined.add(m.mesh, within(root, m), 1.0)
-		_meshes[name] = joined.done()
-	return _meshes[name]
+		_meshes[key] = joined.done()
+	return _meshes[key]
 
 
-## Starts reading the files in the background.
-static func read_ahead() -> void:
-	if _pieces.is_empty():
-		for file: String in FILES:
+## Copies of a model at several places, all in one mesh.
+static func copies(name: String, places: Array[Transform3D]) -> ArrayMesh:
+	var joined := Shape.new()
+	for at in places:
+		joined.add(mesh(name), at, 1.0)
+	return joined.done()
+
+
+## Starts reading a town's files in the background (`kind`: how its models' names begin).
+static func read_ahead(kind: String) -> void:
+	for file: String in FILES[kind]:
+		if not _files.has(file):
 			ResourceLoader.load_threaded_request(PATH % file)
 
 
-## Lets go of everything read (the hero left the farm).
+## Lets go of everything read (the hero left the town).
 static func forget() -> void:
 	for file: String in _files:
 		(_files[file] as Node).free()

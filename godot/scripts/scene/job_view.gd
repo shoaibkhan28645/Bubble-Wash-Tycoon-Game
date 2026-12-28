@@ -27,7 +27,21 @@ const THINGS := {
 		{"disc": [0.17, 0.3, 12], "color": "#9aa4b0", "at": Vector3(0, 0.15, 0)},
 		{"disc": [0.15, 0.02, 12], "color": "#4fb6f0", "at": Vector3(0, 0.29, 0)},
 		{"box": Vector3(0.36, 0.02, 0.02), "color": "#6a7480", "at": Vector3(0, 0.42, 0)}],
+	# A box of cuddly prizes.
+	"prizes": [
+		{"box": Vector3(0.48, 0.28, 0.36), "color": "#ff8fc8", "at": Vector3(0, 0.14, 0)},
+		{"ball": [0.11, 8], "color": "#c8915a", "at": Vector3(-0.12, 0.34, 0)},
+		{"ball": [0.1, 8], "color": "#7fd0ff", "at": Vector3(0.1, 0.33, 0.04)},
+		{"ball": [0.09, 8], "color": "#ffe066", "at": Vector3(0, 0.35, -0.1)}],
+	"toolbox": [
+		{"box": Vector3(0.5, 0.24, 0.24), "color": "#e8453c", "at": Vector3(0, 0.12, 0)},
+		{"box": Vector3(0.52, 0.04, 0.26), "color": "#b8322b", "at": Vector3(0, 0.25, 0)},
+		{"box": Vector3(0.24, 0.1, 0.04), "color": "#444a55", "at": Vector3(0, 0.31, 0)},
+		{"box": Vector3(0.06, 0.32, 0.06), "color": "#9aa4b0", "at": Vector3(0.34, 0.16, 0)}],
 }
+## Balloons in all sorts of colours, each on its string; and how high some things float.
+const BALLOONS := ["#ff5a5f", "#ffd23a", "#4fc3f7", "#7ed957", "#c77dff"]
+const FLOATS := {"balloon": 0.8}
 ## Things are drawn this much larger than life, on the ground and on the hero's back.
 const THING_SCALE := 1.5
 const HELD_SCALE := 1.4
@@ -154,15 +168,15 @@ func _begin(job: JobBoard.Job) -> void:
 	var kind: String = def.get("thing", def.id)
 	match def.pattern:
 		"collect":
-			for item in job.items:
-				_things.append({"item": item, "node": _thing(kind, item.at)})
+			for i in job.items.size():
+				_things.append({"item": job.items[i], "node": _thing(kind, job.items[i].at, i)})
 		"deliver":
 			_things.append({"item": job.from, "node": _thing(kind, job.from.at)})
 		"work":
 			_things.append({"item": job.from, "node": _thing(kind, job.from.at) if THINGS.has(kind) else _vip(job.from)})
 		"escort":
 			var calf: bool = def.get("who", "") == "calf"
-			_person = _someone(job.from.at, "🐮❓" if calf else "🤔", _town.job_thing("calf") if calf else null)
+			_person = _someone(job.from.at, "🐮❓" if calf else "🤔", _town.job_thing("calf") if calf else null, def.get("who", "child") == "child")
 	if not job.to.is_empty() and (def.pattern == "deliver" or def.pattern == "escort") and def.get("waiting", "adult") != "none":
 		_waiting = _someone(job.to.at, "😟" if def.pattern == "escort" else "%s❓" % def.icon)
 	_paint(_ring, Color(Color("#fff09a") if job.golden else GOLD, 0.85))
@@ -217,7 +231,7 @@ func _show_things(job: JobBoard.Job, on_back: float) -> void:
 		for i in _things.size():
 			var node: Node3D = _things[i].node
 			var at: Vector2 = _things[i].item.at
-			node.position = Vector3(at.x, 0.05 + absf(sin(_time * 3.0 + i)) * 0.12, at.y)
+			node.position = Vector3(at.x, FLOATS.get(job.def.get("thing", ""), 0.05) + absf(sin(_time * 3.0 + i)) * 0.12, at.y)
 			node.rotation.y = _time * 1.5 + i
 	for i in _held.size():
 		_held[i].position = GoodsView.BACK + Vector3(0, on_back + i * 0.3 * HELD_SCALE, 0)
@@ -304,21 +318,29 @@ func _let_go(dt: float) -> void:
 		_leaving.remove_at(i)
 
 
-func _thing(kind: String, at: Vector2) -> Node3D:
+func _thing(kind: String, at: Vector2, i := 0) -> Node3D:
 	var model := _town.job_thing(kind)
 	if model != null:
 		model.position = Vector3(at.x, 0.05, at.y)
 		add_child(model)
 		return model
-	if not _meshes.has(kind):
-		_meshes[kind] = Kit.mesh(THINGS.get(kind, THINGS.spill))
+	var key := kind + str(i % BALLOONS.size()) if kind == "balloon" else kind
+	if not _meshes.has(key):
+		_meshes[key] = Kit.mesh(_balloon(BALLOONS[i % BALLOONS.size()]) if kind == "balloon" else THINGS.get(kind, THINGS.spill))
 	var node := MeshInstance3D.new()
-	node.mesh = _meshes[kind]
+	node.mesh = _meshes[key]
 	node.material_override = Kit.toy
 	node.scale = Vector3.ONE * THING_SCALE
-	node.position = Vector3(at.x, 0.05, at.y)
+	node.position = Vector3(at.x, FLOATS.get(kind, 0.05), at.y)
 	add_child(node)
 	return node
+
+
+static func _balloon(colour: String) -> Array:
+	return [
+		{"ball": [0.2, 10], "color": colour, "at": Vector3(0, 0.62, 0)},
+		{"disc": [0.04, 0.06, 6], "color": colour, "at": Vector3(0, 0.41, 0)},
+		{"disc": [0.006, 0.4, 3], "color": "#ffffff", "at": Vector3(0, 0.2, 0)}]
 
 
 var _car_def := {}
@@ -338,8 +360,8 @@ func _vip(spot: Dictionary) -> Node3D:
 	return _car
 
 
-func _someone(at: Vector2, mood: String, animal: Node3D = null) -> Dictionary:
-	var view: Node3D = Critter.new(animal) if animal != null else _town.job_person(_people)
+func _someone(at: Vector2, mood: String, animal: Node3D = null, lost := false) -> Dictionary:
+	var view: Node3D = Critter.new(animal) if animal != null else _town.job_person(_people, lost)
 	_people += 1
 	add_child(view)
 	view.call("show_at", at, 0.0, 0.0)

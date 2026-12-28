@@ -1,6 +1,6 @@
 class_name JointedModel
 extends MeshInstance3D
-## A farm model with moving parts (an animal, a van), drawn in one go: its parts are joined into one mesh and moved in
+## A model with moving parts (an animal, a van, a fairground ride), drawn in one go: its parts are joined into one mesh and moved in
 ## the vertex shader (shaders/jointed.gdshader). Turn its joints with `turn` (and `at`), then call pose() once a frame.
 ## The model's parts hang from joints named <model>_<joint> (art/blender/farm.py); joint 0 is the body ("mesh").
 
@@ -28,7 +28,7 @@ var _shadow: MeshInstance3D = null
 var _shadow_up := 0.0
 
 
-## `shadow`: "round" (people and animals), "box" (vehicles) or "".
+## `shadow`: "round" (people and animals), "box" (vehicles), "real" (a building: cast by the sun) or "".
 func _init(model: String, shadow := "") -> void:
 	var made := _model_of(model)
 	mesh = made.mesh
@@ -44,7 +44,7 @@ func _init(model: String, shadow := "") -> void:
 	_rows.resize(MOST_JOINTS * 3)
 	_material.shader = _shader
 	material_override = _material
-	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow == "real" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# (The mesh itself is written about each joint's middle: this is where it's really drawn.)
 	custom_aabb = box.grow(0.6)
 	if shadow == "round":
@@ -96,15 +96,15 @@ static func forget() -> void:
 static func _model_of(model: String) -> Dictionary:
 	if _made.has(model):
 		return _made[model]
-	var root := FarmModels.original(model)
+	var root := TownModels.original(model)
 	var body := root.get_node_or_null(NodePath(model + "_mesh")) as MeshInstance3D
 	var ids_ := {"mesh": 0}
 	var parents := PackedInt32Array([-1])
 	var middles := PackedVector3Array([Vector3.ZERO])
 	var tall := PackedFloat32Array([0.0])
 	var empty := {}
-	var shape := FarmModels.Shape.new()
-	var rest := FarmModels.Shape.new()
+	var shape := TownModels.Shape.new()
+	var rest := TownModels.Shape.new()
 	if body != null:
 		shape.add(body.mesh, body.transform, 0.0)
 		rest.add(body.mesh, body.transform, 0.0)
