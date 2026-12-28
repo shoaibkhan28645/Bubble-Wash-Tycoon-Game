@@ -1,11 +1,30 @@
 class_name SpotMark
 extends Node3D
 ## A small dashed square on the ground, tinted, to stand on: an upgrade's, a ride's lever's (the web game's
-## src/render/models/padModel.ts). It pulses gently, and is brighter while the hero stands on it.
+## src/render/models/padModel.ts). It pulses gently, and is brighter while the hero stands on it; it can fill up as the
+## work done there goes on.
 
 static var _outline_mesh: ArrayMesh
 static var _plane_mesh: PlaneMesh
 
+## How far the work there has got (0..1).
+var progress := 0.0:
+	set(share):
+		if is_equal_approx(share, progress):
+			return
+		progress = share
+		if _fill == null:
+			_fill = MeshInstance3D.new()
+			_fill.mesh = _plane_mesh
+			_fill.material_override = PadView.filling()
+			_fill.position.y = PadView.TOP - 0.005
+			_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(_fill)
+		var inner := PadView.SIZE - 0.3
+		_fill.visible = share > 0.0
+		_fill.scale = Vector3(maxf(0.001, inner * share), 1, inner)
+		_fill.position.x = -inner / 2.0 + inner * share / 2.0
+var _fill: MeshInstance3D = null
 var _outline := MeshInstance3D.new()
 var _material := StandardMaterial3D.new()
 var _time := 0.0
@@ -29,6 +48,13 @@ func _init(size: float, tint: Color) -> void:
 	for m: MeshInstance3D in [base, _outline]:
 		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(m)
+
+
+## One at a place in the town.
+static func at(where: Vector2, size: float, tint: Color) -> SpotMark:
+	var mark := SpotMark.new(size, tint)
+	mark.position = Vector3(where.x, 0, where.y)
+	return mark
 
 
 func update(dt: float, here: bool) -> void:

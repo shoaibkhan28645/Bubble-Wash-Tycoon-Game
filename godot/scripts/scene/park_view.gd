@@ -102,9 +102,6 @@ var _confetti_in := 0.0
 var _light := Vector2(-1, -1)
 var _hide_people := false
 var _hide_vehicles := false
-## What the camera sees this frame: from the world to the camera, and how wide and tall it sees at a metre away.
-var _to_camera := Transform3D.IDENTITY
-var _wide := Vector2.ONE
 
 
 func _init(rules: ParkRules) -> void:
@@ -137,7 +134,7 @@ func begin() -> void:
 
 
 func _exit_tree() -> void:
-	_glow(0.0, 0.0)
+	glow(0.0, 0.0)
 	JointedModel.forget()
 	TownModels.forget()
 
@@ -214,7 +211,7 @@ func build(id: String) -> Node3D:
 
 
 func update(dt: float) -> void:
-	_look_through()
+	look_through()
 	_light_up(dt)
 	for id: String in _rides:
 		var view: RideView = _rides[id]
@@ -405,28 +402,6 @@ func _show_plush() -> void:
 # --- What's on the screen -------------------------------------------------------------------------------------------
 
 
-func _look_through() -> void:
-	if camera == null:
-		return
-	_to_camera = camera.global_transform.affine_inverse()
-	var tall := tan(deg_to_rad(camera.fov) / 2.0)
-	var size := camera.get_viewport().get_visible_rect().size
-	_wide = Vector2(tall * size.x / maxf(1.0, size.y), tall)
-
-
-## Whether something `reach` metres round about `at` could show on the screen.
-func sees(at: Vector3, reach: float) -> bool:
-	if camera == null:
-		return true
-	var p := _to_camera * at
-	return -p.z > -reach and absf(p.x) < -p.z * _wide.x + reach and absf(p.y) < -p.z * _wide.y + reach
-
-
-## (A person's middle; they and their shadow within a metre and a half of it. The camera moves on a little after this.)
-func _sees_person(at: Vector2, up := 0.0) -> bool:
-	return sees(Vector3(at.x, up + 0.8, at.y), 1.8)
-
-
 func _on_screen(view: RideView) -> bool:
 	var box := view.reach()
 	return sees(box.get_center(), box.size.length() / 2.0)
@@ -464,7 +439,7 @@ func _show_visitor(v: ParkCrowd.Visitor, view: PersonView) -> void:
 			view.rest(not sees(seat.origin, 1.8))
 			view.ride_at(seat, ride_view.holds_on())
 			return
-	view.rest(not _sees_person(v.at, v.y))
+	view.rest(not sees_person(v.at, v.y))
 	if v.bought != view.bought:
 		view.bought = v.bought
 		if ParkRules.STALL_GOODS.has(v.bought):
@@ -482,7 +457,7 @@ func _show_parade(dt: float) -> void:
 	if _rules.parade_due:
 		_rules.parade_due = false
 		_parade.start()
-	_parade.update(dt, func(at: Vector2) -> bool: return not _hide_people and _sees_person(at))
+	_parade.update(dt, func(at: Vector2) -> bool: return not _hide_people and sees_person(at))
 	if not _parade.on():
 		return
 	_confetti_in -= dt
@@ -556,29 +531,10 @@ func _light_up(_dt: float) -> void:
 	if step == 0.0 or (step < 0.002 and now.x > 0.0 and now.x < 1.0 and now.y > 0.0 and now.y < 1.0):
 		return
 	_light = now
-	look.shift(_mixed(_mixed(DAY, EVENING, now.x), STORM, now.y))
-	_glow(maxf(now.x, now.y * STORM_GLOW), now.x)
+	look.shift(mixed(mixed(DAY, EVENING, now.x), STORM, now.y))
+	glow(maxf(now.x, now.y * STORM_GLOW), now.x)
 	for plate in _plates:
 		Plate.shine(plate, now.x)
-
-
-## How brightly the bulbs glow, and how dark the evening is, for every shader that lights something up.
-static func _glow(night: float, evening: float) -> void:
-	RenderingServer.global_shader_parameter_set("night", night)
-	RenderingServer.global_shader_parameter_set("evening", evening)
-
-
-static func _mixed(a: Dictionary, b: Dictionary, t: float) -> Dictionary:
-	if t <= 0.0:
-		return a
-	var out := {}
-	for key: String in a:
-		if a[key] is Color:
-			# (As light mixes, the way the web game does.)
-			out[key] = (a[key] as Color).srgb_to_linear().lerp((b[key] as Color).srgb_to_linear(), t).linear_to_srgb()
-		else:
-			out[key] = lerpf(a[key], b[key], t)
-	return out
 
 
 ## Rain round the hero, and now and then a flash of lightning.
@@ -679,7 +635,7 @@ func _show_wishes() -> void:
 			_wishes[v] = {"pill": made, "pin": labels.add(made, Vector3.ZERO)}
 		var pin: WorldLabels.Pin = _wishes[v].pin
 		pin.at = Vector3(v.at.x, v.y + (WISH_Y_CHILD if v.child else WISH_Y), v.at.y)
-		pin.shown = not (v.step == ParkCrowd.SEATED and v.ride != null and v.ride.def.get("inside", false)) and _sees_person(v.at, v.y)
+		pin.shown = not (v.step == ParkCrowd.SEATED and v.ride != null and v.ride.def.get("inside", false)) and sees_person(v.at, v.y)
 		if not pin.shown:
 			continue
 		var icons := "".join(v.wishes.map(_rules.wish_icon))

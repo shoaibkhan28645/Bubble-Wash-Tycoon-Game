@@ -57,6 +57,11 @@ const TOOLS := {
 		{"ball": [0.025, 5], "color": "#c9a27a", "at": Vector3(-0.05, 0.19, 0)},
 		{"ball": [0.025, 5], "color": "#c9a27a", "at": Vector3(0.05, 0.19, 0)},
 		{"ball": [0.02, 5], "color": "#ff5fa8", "at": Vector3(0, 0.06, 0.08)}],
+	# A passenger's case.
+	"case": [
+		{"box": Vector3(0.26, 0.32, 0.13), "color": "#22c3c9", "at": Vector3(0, -0.2, 0)},
+		{"box": Vector3(0.27, 0.04, 0.14), "color": "#ffffff", "at": Vector3(0, -0.2, 0)},
+		{"box": Vector3(0.1, 0.07, 0.03), "color": "#3b3f4a", "at": Vector3(0, -0.02, 0)}],
 	# A burger in its white box.
 	"burger": [
 		{"disc": [0.075, 0.035, 10], "color": "#e0a25a"},

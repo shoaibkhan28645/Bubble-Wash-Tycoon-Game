@@ -20,6 +20,7 @@ var spots: Dictionary
 var ids: Dictionary
 ## How tall each joint's part is (a wheel's height gives its radius).
 var heights: PackedFloat32Array
+var _rest: PackedVector3Array
 var _parents: PackedInt32Array
 var _rows := PackedVector4Array()
 var _now: Array[Transform3D] = []
@@ -35,7 +36,8 @@ func _init(model: String, shadow := "") -> void:
 	box = made.box
 	ids = made.ids
 	spots = made.spots
-	at = made.at.duplicate()
+	_rest = made.at
+	at = _rest.duplicate()
 	heights = made.heights
 	_parents = made.parents
 	turn.resize(at.size())
@@ -60,6 +62,15 @@ func _init(model: String, shadow := "") -> void:
 ## The joint's number (-1: this model hasn't got it).
 func joint(id: String) -> int:
 	return ids.get(id, -1)
+
+
+## Turns a joint by name (radians about its own x, y and z), and moves one this far from where it rests.
+func spin(id: String, angles: Vector3) -> void:
+	turn[ids[id]] = Basis.from_euler(angles, EULER_ORDER_XYZ)
+
+
+func shift(id: String, by: Vector3) -> void:
+	at[ids[id]] = _rest[ids[id]] + by
 
 
 ## Draws the joints where they've been turned.
@@ -97,7 +108,6 @@ static func _model_of(model: String) -> Dictionary:
 	if _made.has(model):
 		return _made[model]
 	var root := TownModels.original(model)
-	var body := root.get_node_or_null(NodePath(model + "_mesh")) as MeshInstance3D
 	var ids_ := {"mesh": 0}
 	var parents := PackedInt32Array([-1])
 	var middles := PackedVector3Array([Vector3.ZERO])
@@ -105,9 +115,12 @@ static func _model_of(model: String) -> Dictionary:
 	var empty := {}
 	var shape := TownModels.Shape.new()
 	var rest := TownModels.Shape.new()
-	if body != null:
-		shape.add(body.mesh, body.transform, 0.0)
-		rest.add(body.mesh, body.transform, 0.0)
+	# (The body: a model may have it in two meshes, "<model>_mesh" and "<model>_mesh_001".)
+	for part: Node in root.get_children():
+		if part is MeshInstance3D:
+			var body := part as MeshInstance3D
+			shape.add(body.mesh, body.transform, 0.0)
+			rest.add(body.mesh, body.transform, 0.0)
 	var walk := func(node: Node3D, parent: int, middle: Vector3, again: Callable) -> void:
 		for child: Node3D in node.get_children():
 			if child is MeshInstance3D:

@@ -16,6 +16,8 @@ const PITCH_WIDE := 43.0
 const WIDE_ASPECT := 1.8
 ## How quickly the camera catches up with the hero (per second).
 const FOLLOW := 4.0
+## How quickly it moves in or out (per second).
+const ZOOM_EASE := 1.8
 
 var _camera: Camera3D
 var _target := Vector3.ZERO
@@ -23,6 +25,12 @@ var _goal := Vector3.ZERO
 ## From the point the camera looks at towards the camera.
 var _view_dir := Vector3(0, 1.2, 1).normalized()
 var _distance := 30.0
+## The angle and distance for the screen's shape (`framing`), and its shape.
+var _frame := {"fov": FOV_TALL, "pitch": PITCH_TALL, "distance": 30.0}
+var _aspect := 1.0
+## How many times that distance it stands back now, and what it's easing to.
+var _zoom := 1.0
+var _zoom_goal := 1.0
 ## From the point the hero should be at to where the camera looks (the screen's usable middle).
 var _offset := Vector3.ZERO
 ## How far the screen reaches on the ground from the hero, each way (top and left are negative).
@@ -48,6 +56,14 @@ func set_insets(right: float, top: float, screen: Vector2) -> void:
 	_inset_top = 2.0 * top / maxf(1.0, screen.y)
 
 
+## Stands back `zoom` times as far as usual, easing there (or straight away).
+func set_zoom(zoom: float, at_once := false) -> void:
+	_zoom_goal = zoom
+	if at_once and _zoom != zoom:
+		_zoom = zoom
+		_stand_back()
+
+
 ## The camera's angle and zoom for a screen of this shape (width / height): {"fov", "pitch", "distance"}.
 static func framing(aspect: float) -> Dictionary:
 	var wide := clampf((aspect - 1.0) / (WIDE_ASPECT - 1.0), 0.0, 1.0)
@@ -63,13 +79,17 @@ static func framing(aspect: float) -> Dictionary:
 
 ## After the screen's shape or the insets change: works out the angle and zoom for the screen.
 func refit(screen: Vector2) -> void:
-	var aspect := screen.x / maxf(1.0, screen.y)
-	var f := framing(aspect)
-	var down := deg_to_rad(f.pitch)
+	_aspect = screen.x / maxf(1.0, screen.y)
+	_frame = framing(_aspect)
+	var down := deg_to_rad(_frame.pitch)
 	_view_dir = Vector3(0, sin(down), cos(down))
-	_camera.fov = f.fov
-	_distance = f.distance
-	_measure(f.fov, aspect)
+	_camera.fov = _frame.fov
+	_stand_back()
+
+
+func _stand_back() -> void:
+	_distance = _frame.distance * _zoom
+	_measure(_frame.fov, _aspect)
 
 
 ## Puts the hero in the middle of the screen clear of the HUD and buttons, and works out where the edges of that part
@@ -105,6 +125,9 @@ func snap(focus: Vector2) -> void:
 
 
 func update(dt: float, focus: Vector2) -> void:
+	if absf(_zoom_goal - _zoom) > 0.003:
+		_zoom += (_zoom_goal - _zoom) * (1.0 - exp(-dt * ZOOM_EASE))
+		_stand_back()
 	_aim(focus)
 	_target = _target.lerp(_goal, 1.0 - exp(-dt * FOLLOW))
 	_apply()

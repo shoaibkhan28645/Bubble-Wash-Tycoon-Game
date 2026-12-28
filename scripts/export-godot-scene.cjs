@@ -6,16 +6,21 @@
 //   npm run dev                      (in another terminal)
 //   node scripts/export-godot-scene.cjs [url] [out-name] [--save=file.json] [--only=name] [--cells=metres]
 //   npm run godot:sync               (writes its vertices as plain floats, as Godot needs)
-// `--save` starts the game from that save (another town); `--only` takes just the top-level group with an object of that
-// name in it (the land, without what the game puts on it); `--cells` bakes repeated objects into one mesh per square of
-// that many metres, instead of a mesh each (a farm's four hundred plants in thirty draws). Willowbrook:
+// `--save` starts the game from that save (another town); `--built` finishes everything there is to build; `--only` takes
+// just the top-level groups with an object of one of those names in it (the land, without what the game puts on it), and
+// `--leave` leaves out the objects of those names (what Godot moves); `--cells` bakes repeated objects into one mesh per
+// square of that many metres, instead of a mesh each (a farm's four hundred plants in thirty draws), and with `--bake`
+// everything else that's plainly painted too. Willowbrook, Skyport and what's laid at Skyport later on:
 //   node scripts/export-godot-scene.cjs http://localhost:5190/ willowbrook_start --save=godot/tests/willowbrook_arrival.json --only=meadows --cells=18
+//   node scripts/export-godot-scene.cjs http://localhost:5190/ skyport_start --save=godot/tests/skyport_arrival.json --only=airfield,sp_fence --cells=18 --bake --leave=sp_gaplane,sp_radar,sp_firetruck,sp_engine,sp_forklift,sp_ops,sp_fountain,sp_flag,sp_board
+//   node scripts/export-godot-scene.cjs http://localhost:5190/ skyport_later --save=godot/tests/skyport_arrival.json --built --only=runway2,queen-stand,room-floor
 const { chromium } = require('playwright');
 const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 
 const options = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith('--')).map((a) => a.slice(2).split('=')));
 const plain = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const names = (list) => (list ? list.split(',') : []);
 const url = plain[0] || 'http://localhost:5190/';
 const name = plain[1] || 'roadside_start';
 const out = join(__dirname, '..', 'godot', 'exported');
@@ -26,7 +31,11 @@ const out = join(__dirname, '..', 'godot', 'exported');
   const page = await browser.newPage({ viewport: { width: 360, height: 640 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  if (options.save) await page.addInitScript((save) => localStorage.setItem('bubble-wash-dev-save', save), readFileSync(options.save, 'utf8'));
+  if (options.save) {
+    const save = JSON.parse(readFileSync(options.save, 'utf8'));
+    if ('built' in options) save.unlocked = require(`../src/data/towns/${save.currentTown}/pads.json`).map((pad) => pad.id);
+    await page.addInitScript((text) => localStorage.setItem('bubble-wash-dev-save', text), JSON.stringify(save));
+  }
   await page.goto(url, { waitUntil: 'load' });
   let ready = false;
   for (let i = 0; i < 240 && !ready; i++) {
@@ -35,14 +44,14 @@ const out = join(__dirname, '..', 'godot', 'exported');
   }
   if (!ready) throw new Error(`The game never finished loading at ${url}: ${errors.join('; ')}`);
 
-  const result = await page.evaluate(async ({ only, cells }) => {
+  const result = await page.evaluate(async ({ only, leave, cells, bakeAll }) => {
     const THREE = await import('/node_modules/.vite/deps/three.js');
     const { GLTFExporter } = await import('/node_modules/three/examples/jsm/exporters/GLTFExporter.js');
     const { scene, camera } = window.mogul.game.stage;
     // Moving and passing things are the Godot game's own to draw.
     const moving = (o) => o.isLight || /^(person|car|cash|blob-shadows|box-shadows)$/.test(o.name) || /^(fx|carried):/.test(o.name);
-    const keep = scene.children.filter((o) => o.visible && !moving(o) && (o.isGroup || o.isMesh) && (!only || o.getObjectByName(only)));
-    if (keep.length === 0) throw new Error(`Nothing to export${only ? `: no group has "${only}"` : ''}`);
+    const keep = scene.children.filter((o) => o.visible && !moving(o) && (o.isGroup || o.isMesh) && (!only.length || only.some((name) => o.getObjectByName(name))));
+    if (keep.length === 0) throw new Error(`Nothing to export${only.length ? `: no group has "${only.join('" or "')}"` : ''}`);
     const exportRoot = new THREE.Group();
     exportRoot.name = 'scenery';
 
@@ -100,8 +109,43 @@ const out = join(__dirname, '..', 'godot', 'exported');
         for (let k = 0; k < (index ? index.count : position.count); k++) square.indices.push(first + (index ? index.getX(k) : k));
       }
     };
+    /** A plainly painted mesh's triangles, each to the square its middle is in. */
+    const bakePainted = (mesh) => {
+      const { position, normal, color } = mesh.geometry.attributes;
+      const index = mesh.geometry.index;
+      const turn = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+      const v = new THREE.Vector3();
+      const n = new THREE.Vector3();
+      const tint = mesh.material.color;
+      const count = index ? index.count : position.count;
+      const at = (k) => (index ? index.getX(k) : k);
+      const where = new Map();
+      for (let k = 0; k < count; k += 3) {
+        const corners = [at(k), at(k + 1), at(k + 2)];
+        const points = corners.map((i) => v.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).toArray());
+        const [x, z] = [0, 2].map((axis) => Math.floor((points[0][axis] + points[1][axis] + points[2][axis]) / 3 / cells));
+        const key = `${x},${z}${mesh.castShadow ? '' : ':flat'}`;
+        if (!squares.has(key)) squares.set(key, { positions: [], normals: [], colors: [], indices: [] });
+        const square = squares.get(key);
+        corners.forEach((i, c) => {
+          const seen = `${key}/${i}`;
+          if (!where.has(seen)) {
+            where.set(seen, square.positions.length / 3);
+            square.positions.push(...points[c]);
+            square.normals.push(...n.fromBufferAttribute(normal, i).applyMatrix3(turn).normalize().toArray());
+            square.colors.push(tint.r * color.getX(i), tint.g * color.getY(i), tint.b * color.getZ(i));
+          }
+          square.indices.push(where.get(seen));
+        });
+      }
+    };
     for (const object of keep) {
       const copy = object.clone(true);
+      const left = [];
+      copy.traverse((n) => {
+        if (leave.includes(n.name)) left.push(n);
+      });
+      for (const n of left) n.parent.remove(n);
       // Instanced meshes become one mesh per instance (Godot's importer doesn't read glTF instancing).
       const instanced = [];
       copy.traverse((n) => {
@@ -141,6 +185,17 @@ const out = join(__dirname, '..', 'godot', 'exported');
         inst.parent.add(group);
         inst.parent.remove(inst);
       }
+      if (cells && bakeAll) {
+        copy.updateMatrixWorld(true);
+        const plain = [];
+        copy.traverse((n) => {
+          if (n.isMesh && !Array.isArray(n.material) && n.material.isMeshLambertMaterial && n.material.vertexColors && !n.material.map && !n.material.transparent) plain.push(n);
+        });
+        for (const mesh of plain) {
+          bakePainted(mesh);
+          mesh.parent.remove(mesh);
+        }
+      }
       copy.traverse((n) => {
         if (!n.isMesh) return;
         meshes++;
@@ -178,7 +233,7 @@ const out = join(__dirname, '..', 'godot', 'exported');
       fog: scene.fog ? { near: scene.fog.near, far: scene.fog.far } : null,
     };
     return { glb: btoa(binary), view, kept: keep.map((o) => o.name || o.type), meshes, expanded, squares: squares.size, materials: materials.size };
-  }, { only: options.only ?? '', cells: Number(options.cells ?? 0) });
+  }, { only: names(options.only), leave: names(options.leave), cells: Number(options.cells ?? 0), bakeAll: 'bake' in options });
 
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, `${name}.glb`), Buffer.from(result.glb, 'base64'));

@@ -124,7 +124,9 @@ func _ready() -> void:
 			var at := arg.trim_prefix("--hero=").split_floats(",")
 			rules.hero.position = Vector2(at[0], at[1])
 		if test_run and rules is ParkRules:
-			_set_scene(rules, arg)
+			_set_park(rules, arg)
+		elif test_run and rules is AirportRules:
+			_set_airport(rules, arg)
 	ui.add_child(labels)
 	town = TownView.of(rules, look, labels, particles)
 	town.camera = camera
@@ -231,6 +233,7 @@ func _ready() -> void:
 	_refit()
 	_show_built()
 	rig.set_area(rules.camera_area)
+	rig.set_zoom(town.zoom(rules.hero.position, _wide_screen()), true)
 	rig.snap(rules.hero.position)
 	_session_start()
 	note("save: %s%s; %d pads built, cash %s, %.0f s played" % [saves.status, "" if saves.enabled else " (not saving)", state.unlocked.size(), Economy.format_cash(state.cash), state.play_seconds])
@@ -586,6 +589,12 @@ func _view_scale() -> Vector2:
 	return get_viewport().get_visible_rect().size / Vector2(maxi(1, view3d.size.x), maxi(1, view3d.size.y))
 
 
+## Whether the screen's a good deal wider than it is tall.
+func _wide_screen() -> bool:
+	var screen := get_viewport().get_visible_rect().size
+	return screen.x > screen.y * 1.2
+
+
 ## The interface is drawn on a screen this big (units), the way round the phone's held: its parts come out the same size.
 const SCREEN := Vector2i(720, 1280)
 
@@ -662,6 +671,7 @@ func _process(delta: float) -> void:
 	_lap("props")
 	marks.update(dt)
 	rig.set_area(rules.camera_area)
+	rig.set_zoom(town.zoom(h.position, _wide_screen()))
 	rig.update(dt, town.focus(h.position))
 	if _eye != Vector3.ZERO:
 		rig.look_from(Vector2(_eye.x, _eye.y), _eye.z)
@@ -1094,7 +1104,7 @@ func _start_with(args: PackedStringArray) -> void:
 ## In the park, `--day=245` starts at that many seconds into its day (night is 220 to 270 of 280), `--storm` in a
 ## storm, `--festival` on a festival weekend with the parade due, `--trip` with the school bus on its way,
 ## `--fill` with every seat taken.
-static func _set_scene(park: ParkRules, arg: String) -> void:
+static func _set_park(park: ParkRules, arg: String) -> void:
 	if arg.begins_with("--day="):
 		park.day_time = arg.trim_prefix("--day=").to_float()
 	match arg:
@@ -1108,6 +1118,18 @@ static func _set_scene(park: ParkRules, arg: String) -> void:
 		"--fill":
 			for ride in park.crowd.rides:
 				park.crowd.seat_everyone(ride)
+
+
+## At the airport, `--day=185` starts at that many seconds into its day (once the runway lights are in, night is 150 to
+## 220), `--fog` with the fog coming down, `--vip` with a star on the way in.
+static func _set_airport(airport: AirportRules, arg: String) -> void:
+	if arg.begins_with("--day="):
+		airport.night_time = arg.trim_prefix("--day=").to_float()
+	match arg:
+		"--fog":
+			airport.fog.timer = 0.0
+		"--vip":
+			airport.vip.timer = 0.0
 
 
 ## Has pads of the town `there` is in built already ("all", or a comma-separated list), and its first steps learnt.

@@ -2,7 +2,7 @@ class_name TownView
 extends Node3D
 ## What one town adds to the scene every town shares (scripts/town_scene.gd): its buildings, who comes and goes there
 ## and what they drive, what people carry, its music. RoadsideView is the car wash, FarmView is Willowbrook, ParkView is
-## Starlight; each fills in the functions below.
+## Starlight, AirportView is Skyport; each fills in the functions below.
 
 var look: Look
 var labels: WorldLabels
@@ -10,11 +10,22 @@ var particles: Particles
 ## What the town's seen through, and what plays its sounds (set by the scene once they're there).
 var camera: Camera3D = null
 var sounds: Sounds = null
+## What the camera sees this frame: from the world to the camera, and how wide and tall it sees at a metre away.
+var _to_camera := Transform3D.IDENTITY
+var _wide := Vector2.ONE
 
 
 ## The drawing of the town these rules play.
 static func of(rules: TownRules, its_look: Look, its_labels: WorldLabels, its_particles: Particles) -> TownView:
-	var view: TownView = FarmView.new(rules) if rules is FarmRules else ParkView.new(rules) if rules is ParkRules else RoadsideView.new(rules)
+	var view: TownView
+	if rules is FarmRules:
+		view = FarmView.new(rules)
+	elif rules is ParkRules:
+		view = ParkView.new(rules)
+	elif rules is AirportRules:
+		view = AirportView.new(rules)
+	else:
+		view = RoadsideView.new(rules)
 	view.look = its_look
 	view.labels = its_labels
 	view.particles = its_particles
@@ -101,6 +112,11 @@ func focus(hero_at: Vector2) -> Vector2:
 	return hero_at
 
 
+## How far back the camera stands for a hero at `hero_at` (1 is as close as usual), on a wide screen or a tall one.
+func zoom(_hero_at: Vector2, _wide_screen: bool) -> float:
+	return 1.0
+
+
 ## Draws what the town will show later once behind the loading screen, around `ahead` (on `stage`).
 func warm(_stage: Node3D, _ahead: Vector3) -> void:
 	pass
@@ -119,3 +135,49 @@ func about() -> String:
 ## The phone test hides people, or whatever drives here.
 func hide_for_test(_people: bool, _vehicles: bool) -> void:
 	pass
+
+
+# --- What's on the screen, and the light ----------------------------------------------------------------------------
+
+
+## Before `sees`: where the camera is this frame.
+func look_through() -> void:
+	if camera == null:
+		return
+	_to_camera = camera.global_transform.affine_inverse()
+	var tall := tan(deg_to_rad(camera.fov) / 2.0)
+	var size := camera.get_viewport().get_visible_rect().size
+	_wide = Vector2(tall * size.x / maxf(1.0, size.y), tall)
+
+
+## Whether something `reach` metres round about `at` could show on the screen.
+func sees(at: Vector3, reach: float) -> bool:
+	if camera == null:
+		return true
+	var p := _to_camera * at
+	return -p.z > -reach and absf(p.x) < -p.z * _wide.x + reach and absf(p.y) < -p.z * _wide.y + reach
+
+
+## (A person's middle; they and their shadow within a metre and a half of it. The camera moves on a little after this.)
+func sees_person(at: Vector2, up := 0.0) -> bool:
+	return sees(Vector3(at.x, up + 0.8, at.y), 1.8)
+
+
+## How brightly the bulbs glow, and how dark the evening is, for every shader that lights something up.
+static func glow(night: float, evening: float) -> void:
+	RenderingServer.global_shader_parameter_set("night", night)
+	RenderingServer.global_shader_parameter_set("evening", evening)
+
+
+## One look (see Look.shift) turning to another.
+static func mixed(a: Dictionary, b: Dictionary, t: float) -> Dictionary:
+	if t <= 0.0:
+		return a
+	var out := {}
+	for key: String in a:
+		if a[key] is Color:
+			# (As light mixes, the way the web game does.)
+			out[key] = (a[key] as Color).srgb_to_linear().lerp((b[key] as Color).srgb_to_linear(), t).linear_to_srgb()
+		else:
+			out[key] = lerpf(a[key], b[key], t)
+	return out

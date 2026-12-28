@@ -1,12 +1,13 @@
 class_name TownModels
-## The Blender models of the towns after Roadside (art/blender/farm.py, park.py), found by name: the buildings, the crops,
-## the animals, the rides and what drives there. Several share each file; each stands on its own origin once taken out.
+## The Blender models of the towns after Roadside (art/blender/farm.py, park.py, skyport*.py), found by name: the buildings, the crops,
+## the animals, the rides, the planes and what drives there. Several share each file; each stands on its own origin once taken out.
 
 const PATH := "res://models/buildings/%s.glb"
 ## Each town's files, by how its models' names begin.
 const FILES := {
 	"fm": ["farm", "farm-village", "farm-props", "farm-poultry", "farm-dairy", "farm-vehicles", "farm-valley"],
 	"pk": ["park", "park-midway", "park-lakeside", "park-thrills", "park-carousel", "park-teacups", "park-bumper", "park-swings", "park-boats", "park-haunted", "park-flume", "park-coaster", "park-wheel"],
+	"sp": ["skyport-terminal", "skyport-hall", "skyport-plane", "skyport-apron", "skyport-field", "skyport-name", "skyport-landside", "skyport-yard", "skyport-vehicles", "skyport-wing", "skyport-jet", "skyport-shops", "skyport-kitchen", "skyport-pier", "skyport-wide", "skyport-tower", "skyport-shuttle", "skyport-mogul", "skyport-vip", "skyport-private", "skyport-cargo", "skyport-freighter", "skyport-hangar", "skyport-jetwash", "skyport-queenstand", "skyport-queen"],
 }
 
 static var _files := {}
@@ -55,6 +56,14 @@ static func copies(name: String, places: Array[Transform3D]) -> ArrayMesh:
 	var joined := Shape.new()
 	for at in places:
 		joined.add(mesh(name), at, 1.0)
+	return joined.done()
+
+
+## Several models, each at its own place ([[name, Transform3D], ...]), all in one mesh.
+static func gathered(all: Array) -> ArrayMesh:
+	var joined := Shape.new()
+	for one: Array in all:
+		joined.add(mesh(one[0]), one[1], 1.0)
 	return joined.done()
 
 

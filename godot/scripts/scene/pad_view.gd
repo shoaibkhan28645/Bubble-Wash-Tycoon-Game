@@ -13,6 +13,8 @@ const HINT := "Hop on to build it!"
 var _pads: PadSystem
 var _labels: WorldLabels
 var _base := MeshInstance3D.new()
+static var _filling: StandardMaterial3D
+
 var _fill := MeshInstance3D.new()
 var _outline := MeshInstance3D.new()
 var _base_material := StandardMaterial3D.new()
@@ -36,11 +38,8 @@ func _init(pads: PadSystem, labels: WorldLabels) -> void:
 	_base.material_override = _base_material
 	_base.scale = Vector3(SIZE, 1, SIZE)
 	_base.position.y = TOP - 0.01
-	var fill_material := StandardMaterial3D.new()
-	fill_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fill_material.albedo_color = UiTheme.MINT
 	_fill.mesh = plane()
-	_fill.material_override = fill_material
+	_fill.material_override = filling()
 	_fill.position.y = TOP - 0.005
 	_outline.mesh = dashes()
 	_outline.material_override = Kit.flat
@@ -133,6 +132,15 @@ func _make_card() -> PanelContainer:
 	pointer.resized.connect(pointer.queue_redraw)
 	_pointer = pointer
 	return card
+
+
+## What a pad fills up with.
+static func filling() -> StandardMaterial3D:
+	if _filling == null:
+		_filling = StandardMaterial3D.new()
+		_filling.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_filling.albedo_color = UiTheme.MINT
+	return _filling
 
 
 static func plane() -> PlaneMesh:
