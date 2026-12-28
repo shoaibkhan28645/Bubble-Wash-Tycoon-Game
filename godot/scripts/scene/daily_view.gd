@@ -12,6 +12,8 @@ var on_shop: Callable = func() -> void: pass
 var on_boost: Callable = func(_kind: String) -> void: pass
 ## The prize shelf's button was tapped (Starlight).
 var on_shelf: Callable = func() -> void: pass
+## The control tower's button was tapped (Skyport).
+var on_tower: Callable = func() -> void: pass
 ## The shop is open for business, and has something new that the gems would buy.
 var shop_out := false
 var shop_new := false
@@ -49,6 +51,7 @@ func _init(rules: TownRules, today: Callable, sheets: Sheet.Layer) -> void:
 	for kind: String in BOOST_ICONS:
 		_add_button(kind, BOOST_ICONS[kind], func() -> void: on_boost.call(kind), Color.WHITE)
 	_add_button("shelf", "teddy", func() -> void: on_shelf.call())
+	_add_button("tower", "tower", func() -> void: on_tower.call())
 	_add_button("discard", "drop", func() -> void: _rules.put_down())
 	_calendar = Sheet.new("🎁 Daily gifts", "Pop in every day for gems! Day 7 brings a free gift from the shop. Miss a day? No worries, you keep your spot.")
 	_calendar_grid = GridContainer.new()
@@ -114,7 +117,9 @@ func update(dt: float) -> void:
 	# What pays for a boost: an ad, or gems where there are none.
 	var pays := Words.t("free") if _rules.purchases.no_ads() else "📺" if _rules.ads.has_rewarded() else "💎"
 	var prizes := _rules.prizes_found()
-	key += "%s|%d" % [pays, prizes]
+	var tower := _rules is AirportRules and (_rules as AirportRules).built("tower")
+	var foggy := tower and (_rules as AirportRules).fog.down
+	key += "%s|%d|%s%s" % [pays, prizes, tower, foggy]
 	if key != _shown:
 		_shown = key
 		_show_button("calendar", calendar_out, "!" if waiting.calendar else "", waiting.calendar)
@@ -126,6 +131,7 @@ func update(dt: float) -> void:
 			_show_button(kind, _rules.boosts.wanted(kind), Words.short_clock(left) if left > 0.0 else pays, kind == "speed" and left > 0.0)
 		(_buttons.convoy.button as Button).modulate = Color(1, 1, 1, 0.75) if _rules.boosts.left("convoy") > 0.0 else Color.WHITE
 		_show_button("shelf", prizes >= 0 and Guide.side_button_open(state, "shelf"), str(prizes), false)
+		_show_button("tower", tower and Guide.side_button_open(state, "tower"), "🌫️" if foggy else "", foggy)
 		var carried := _rules.hero_carry.stack.size()
 		_show_button("discard", carried > 0, str(carried), false)
 		_place()

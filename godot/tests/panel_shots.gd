@@ -82,6 +82,12 @@ func _panels() -> Dictionary:
 						order.loaded = 3
 						order.special = "buyer"
 			_game.orders.open(),
+		"tower": func() -> void: _hud().daily.on_tower.call(),
+		"routes": func() -> void:
+			var store: Dictionary = _game.state.counts
+			for name: String in ["sunnycove", "maplefalls", "portwillow"]:
+				store["air.city." + name] = 1.0
+			_game.routes_card.open(),
 		"shelf": func() -> void:
 			_game.state.flags.append_array(["plush:duck", "plush:star", "plush:bear", "plush:unicorn", "plush:golden"])
 			_hud().daily.on_shelf.call(),

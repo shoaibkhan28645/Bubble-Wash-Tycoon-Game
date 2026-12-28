@@ -111,7 +111,7 @@ func _init(its_gate: AirportRules.Gate, rules: AirportRules) -> void:
 
 
 func _put(model: String, at: Dictionary) -> void:
-	var node := TownModels.piece(model)
+	var node := TownModels.piece(model, Kit.evening)
 	node.position = Vector3(at.x, 0, at.z)
 	add_child(node)
 

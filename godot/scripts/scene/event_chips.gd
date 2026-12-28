@@ -4,7 +4,7 @@ extends HFlowContainer
 ## spotless park, a school trip, a festival weekend. On the left with the phone upright (clear of the side buttons), in
 ## the middle on its side; under the rush job's own chip when there's one.
 
-const TONES := {"party": Color("#ffe0f0"), "good": Color("#d9f8e6"), "trip": Color("#fff3c4")}
+const TONES := {"": Color.WHITE, "party": Color("#ffe0f0"), "good": Color("#d9f8e6"), "trip": Color("#fff3c4")}
 const GAP := 6.0
 
 ## Tone -> its spare pills, and those showing, by the order they came in.

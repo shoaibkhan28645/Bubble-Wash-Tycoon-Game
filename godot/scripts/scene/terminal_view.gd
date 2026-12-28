@@ -55,7 +55,7 @@ func _init(rules: AirportRules) -> void:
 
 
 func _put(model: String, at: Vector2, heading := 0.0) -> Node3D:
-	var node := TownModels.piece(model)
+	var node := TownModels.piece(model, Kit.evening)
 	node.position = Vector3(at.x, 0, at.y)
 	node.rotation.y = heading
 	add_child(node)

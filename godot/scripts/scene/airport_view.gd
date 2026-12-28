@@ -34,6 +34,8 @@ const SHOW_ZOOM := {"tall": 2.3, "wide": 3.4}
 const SHOW_SHIFT := {"tall": 0.45, "wide": 0.62}
 const SHOW_EASE := 1.8
 const WATCH_EASE := 1.2
+const FINALE_ROUNDS := 4
+const FINALE_APART := 0.45
 
 var _rules: AirportRules
 var _raw: Dictionary
@@ -63,6 +65,9 @@ var _paint := ""
 var _light := Vector2(-1, -1)
 var _gulls := 0
 var _caw_in := 0.0
+## Rounds of the finale's fireworks still to go, and seconds until the next.
+var _rounds := 0
+var _round_in := 0.0
 ## Seconds the hero has stood still; how far the camera has turned to the runway (0..1); and where it looks there.
 var _still_for := 0.0
 var _shown_off := 0.0
@@ -92,7 +97,7 @@ func begin() -> void:
 	for key: String in _raw.gates:
 		var door := Geo.point(_raw.gates[key].door)
 		if door.x <= _raw.hall.maxX and not _raw.gates[key].has("bridge") and not _rules.built(key):
-			var barrier := TownModels.piece("sp_barrier")
+			var barrier := TownModels.piece("sp_barrier", Kit.evening)
 			barrier.position = Vector3(door.x, 0, door.y)
 			add_child(barrier)
 			_barriers[key] = barrier
@@ -130,12 +135,16 @@ func prepare_land(land_model: Node3D) -> void:
 		_later[pad].append(part)
 
 
-## Flat ground and what grows close to it throw no shadow worth drawing.
+## Flat ground and what grows close to it throw no shadow worth drawing; and what's painted, not papered, has bulbs that
+## light up after dark (the runway's, the lamp posts').
 static func _still(land_model: Node3D) -> void:
 	for m: MeshInstance3D in land_model.find_children("*", "MeshInstance3D", true, false):
 		var box := m.get_aabb()
 		if String(m.name).contains("flat") or String(m.get_parent().name).contains("flat") or box.size.y < 0.1:
 			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var paint := m.mesh.surface_get_material(0) as BaseMaterial3D
+		if paint != null and paint.albedo_texture == null and paint.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and (m.mesh as ArrayMesh).surface_get_format(0) & Mesh.ARRAY_FORMAT_COLOR:
+			m.material_override = Kit.evening
 
 
 func track() -> String:
@@ -208,7 +217,7 @@ func build(id: String) -> Node3D:
 		for gate in _gates:
 			gate.add_loader()
 	if effects.has("shuttle"):
-		node = TownModels.piece("sp_busstop")
+		node = TownModels.piece("sp_busstop", Kit.evening)
 		node.position = Vector3(_raw.shuttle.stop.x, 0, _raw.shuttle.stop.z)
 		AirSign.on(node, "sign", AirSign.make("SHUTTLE", 0.92, 0.5, AirSign.NAVY), 0.06)
 		add_child(node)
@@ -287,6 +296,7 @@ func update(dt: float) -> void:
 	_movers.update(dt, sees)
 	_ambience.update(dt)
 	_watch(dt)
+	_finale(dt)
 	_flight_labels.update(dt, camera)
 	_listen(dt)
 
@@ -442,6 +452,27 @@ func _listen(dt: float) -> void:
 	if _caw_in <= 0.0:
 		_caw_in = 1.6 + randf() * 2.2
 		_rules.fx.sound("caw", _rules.hearing(job.items[0].at) * 0.8)
+
+
+## The whole journey is done: confetti and fireworks round the hero, and a cheer.
+func celebrate() -> void:
+	_rounds = FINALE_ROUNDS
+	_round_in = 0.0
+	_rules.fx.sound("cheer")
+
+
+func _finale(dt: float) -> void:
+	if _rounds == 0:
+		return
+	_round_in -= dt
+	if _round_in > 0.0:
+		return
+	_rounds -= 1
+	_round_in = FINALE_APART
+	var at := Vector3(_rules.hero.position.x, 0, _rules.hero.position.y)
+	_rules.fx.burst("confetti", at + Vector3((randf() - 0.5) * 4.0, 2.5, (randf() - 0.5) * 3.0), 30, 6.0, 0.8)
+	_rules.fx.burst("sparkle", at + Vector3(0, 3, 0), 12, 5.0, 1.2)
+	_rules.fx.sound("firework", 0.7)
 
 
 # --- The camera -------------------------------------------------------------------------------------------------------

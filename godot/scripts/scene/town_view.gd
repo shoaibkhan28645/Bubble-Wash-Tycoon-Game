@@ -117,6 +117,11 @@ func zoom(_hero_at: Vector2, _wide_screen: bool) -> float:
 	return 1.0
 
 
+## Everything in the town is built: whatever it does to mark that, as the end card opens.
+func celebrate() -> void:
+	pass
+
+
 ## Draws what the town will show later once behind the loading screen, around `ahead` (on `stage`).
 func warm(_stage: Node3D, _ahead: Vector3) -> void:
 	pass

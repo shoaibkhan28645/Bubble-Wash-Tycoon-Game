@@ -86,6 +86,17 @@ func _init() -> void:
 	for i in 3:
 		_steps.append(func() -> void: pass)
 	_steps.append(_check_park_panels)
+	_steps.append(_buy_airport)
+	_steps.append(_arrived.bind("skyport"))
+	_steps.append(_check_airport)
+	for i in 3:
+		_steps.append(func() -> void: pass)
+	_steps.append(_check_airport_panels)
+	_steps.append(func() -> void: pass)
+	_steps.append(_check_routes)
+	_steps.append(_check_airport_end)
+	_steps.append(func() -> void: pass)
+	_steps.append(_check_finale)
 	_steps.append(_map_back)
 	_steps.append(_arrived.bind("roadside"))
 	_steps.append(_check_home)
@@ -498,6 +509,69 @@ func _check_park_panels() -> void:
 	_game.state.gems = 50.0
 	_expect(park.boosts.use("fix") and park.broken_rides() == 0 and _game.state.gems == 42.0, "fixing every ride costs 8 gems")
 	_expect(not park.boosts.ready("fix"), "with nothing broken there's nothing to fix")
+	_game.go = _change
+	_before.gems = _game.state.gems
+
+
+## The land outside Bay City (the park's last pad).
+func _buy_airport() -> void:
+	_game.go = _change
+	_before.gems = _game.state.gems
+	_game.rules._on_built(Data.pads.filter(func(pad: Dictionary) -> bool: return pad.get("effects", {}).get("travel", "") != "")[0].id)
+
+
+func _check_airport() -> void:
+	var state: GameState = _game.state
+	_expect(_game.town is AirportView and _game.rules is AirportRules, "the park's road goes to Skyport")
+	_expect(["roadside", "willowbrook", "starlight"].all(func(id: String) -> bool: return state.towns.has(id)), "the first three towns are kept")
+	_expect(state.gems >= _before.gems, "the gems come along to the airport")
+	_expect(_game.sounds.track == "skyport", "the airport's own music plays")
+	for def: Dictionary in Data.shop.decor:
+		_expect(_game.dresser._thing("decor_" + def.id) != null, "the decoration %s has its model" % def.id)
+	_expect(not _hud().daily._buttons.tower.button.visible, "no tower button before the control tower")
+	# The control tower, its fog down, and an airline of his own.
+	for id: String in ["tower", "mogulair"]:
+		state.unlocked.append(id)
+		_game.rules._on_built(id)
+	_game.rules.story.news.clear()
+	_game.rules.fog.down = true
+	state.play_seconds = maxf(state.play_seconds, 5000.0)
+
+
+func _check_airport_panels() -> void:
+	var airport: AirportRules = _game.rules
+	_expect(_hud().daily._buttons.tower.button.visible and _hud().daily._buttons.tower.badge.visible, "the control tower has its button, with the fog on it")
+	_hud().daily.on_tower.call()
+	var card: TowerCard = _game.tower_card
+	_expect(card.visible and card._list.get_child_count() > airport.tower.cards.size(), "the tower shows the flights waiting")
+	_expect(card.size.y <= _hud().size.y + 0.5, "the tower's card fits")
+	var land := card.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == Words.t("landNext"))
+	_expect(land.size() == airport.tower.cards.size(), "each flight can be chosen")
+	(land[1] as Button).pressed.emit()
+	_expect(airport.tower.chosen == 1, "the flight he taps lands next")
+	_press_back()
+	_expect(not card.visible, "back closes the tower's card")
+	airport.routes_asked = true
+
+
+func _check_routes() -> void:
+	var card: RoutesCard = _game.routes_card
+	_expect(card.visible, "stepping up to Mogul Air's board opens its routes")
+	_expect(card.size.y <= _hud().size.y + 0.5, "the routes fit")
+	var fly := card.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == Words.t("routeFly"))
+	_expect(fly.size() == 4, "the four nearest cities to begin with")
+	_press_back()
+	_expect(not card.visible, "back closes the routes")
+
+
+func _check_airport_end() -> void:
+	_game.rules.content_ended = true
+
+
+func _check_finale() -> void:
+	var titles: Array = _hud()._end.find_children("*", "Label", true, false).map(func(l: Label) -> String: return l.text)
+	_expect(_hud()._end.visible and titles.has(Words.t("endTitleSkyport")), "the last town's end card says so")
+	_press_back()
 	_game.go = _change
 	_before.gems = _game.state.gems
 

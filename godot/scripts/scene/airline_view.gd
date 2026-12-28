@@ -99,7 +99,7 @@ func _mover(model: String, at: Vector2, heading := 0.0) -> JointedModel:
 
 
 func _put(model: String, at: Vector2, heading := 0.0) -> Node3D:
-	var node := TownModels.piece(model)
+	var node := TownModels.piece(model, Kit.evening)
 	node.position = Vector3(at.x, 0, at.y)
 	node.rotation.y = heading
 	add_child(node)
@@ -139,7 +139,7 @@ func repaint() -> void:
 	_office.mesh = Repaint.painted(JointedModel._model_of("sp_mogul").mesh, AirlineView._family, [AIRLINE_PAINT], [now])
 	for child in _crew_house.get_children():
 		child.queue_free()
-	var house := TownModels.piece("sp_crewhouse")
+	var house := TownModels.piece("sp_crewhouse", Kit.evening)
 	for m: MeshInstance3D in house.find_children("*", "MeshInstance3D", true, false):
 		m.mesh = Repaint.painted(m.mesh, AirlineView._family, [AIRLINE_PAINT], [now])
 	AirSign.on(house, "sign", AirSign.make("CREW", 3.4, 0.6, AirSign.NAVY))

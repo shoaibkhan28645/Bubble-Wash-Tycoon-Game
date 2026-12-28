@@ -38,6 +38,9 @@ var goods: GoodsView
 var job_view: JobView
 ## The farm's delivery orders (null in towns without).
 var orders: OrdersBoard = null
+## Skyport's two cards: the control tower's, and Mogul Air's routes.
+var tower_card: TowerCard = null
+var routes_card: RoutesCard = null
 ## What the shop's things look like on the hero, the staff and the lot.
 var dresser: Dresser
 ## Points to the tutorial's next step, or a pad the hero can afford, when it's off screen.
@@ -213,6 +216,15 @@ func _ready() -> void:
 			joystick.reset()
 			sounds.play("click")
 			shelf.open()
+	if rules is AirportRules:
+		tower_card = TowerCard.new(rules)
+		hud.sheets.add_child(tower_card)
+		routes_card = RoutesCard.new(rules)
+		hud.sheets.add_child(routes_card)
+		hud.daily.on_tower = func() -> void:
+			joystick.reset()
+			sounds.play("click")
+			tower_card.open()
 	hud.daily.on_shop = func() -> void:
 		joystick.reset()
 		sounds.play("click")
@@ -368,7 +380,7 @@ func _travel(id: String) -> void:
 
 
 ## Enough on a look round to try the upgrades and a builder or two.
-const LOOK_ROUND_CASH := {"willowbrook": 250000.0, "starlight": 5000000.0}
+const LOOK_ROUND_CASH := {"willowbrook": 250000.0, "starlight": 5000000.0, "skyport": 500000000.0}
 
 
 ## The trial version's look round `id` with everything built (hours of play away), for checking it on a phone: a copy of
@@ -981,6 +993,7 @@ func _show_story() -> void:
 			hud.shop.offer_double(pay)
 	if rules.content_ended:
 		rules.content_ended = false
+		town.celebrate()
 		hud.end_card()
 	var news := rules.story.news
 	var front: Dictionary = news[0] if not news.is_empty() else {}
@@ -1015,6 +1028,15 @@ func _show_story() -> void:
 				joystick.reset()
 				sounds.play("click")
 				orders.open()
+	if tower_card != null:
+		tower_card.update()
+		var airport := rules as AirportRules
+		if airport.routes_asked and _autopilot == null:
+			airport.routes_asked = false
+			if not hud.panel_open():
+				joystick.reset()
+				sounds.play("click")
+				routes_card.open()
 	rules.panel_open = hud.panel_open()
 
 
