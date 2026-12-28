@@ -76,6 +76,10 @@ func _init() -> void:
 	_steps.append(_check_farm)
 	_steps.append(func() -> void: pass)
 	_steps.append(_check_farm_end)
+	_steps.append(_open_orders)
+	for i in 3:
+		_steps.append(func() -> void: pass)
+	_steps.append(_check_orders)
 	_steps.append(_map_back)
 	_steps.append(_arrived.bind("roadside"))
 	_steps.append(_check_home)
@@ -413,6 +417,31 @@ func _check_farm_end() -> void:
 	_expect(not _hud()._end.visible, "back closes the end card")
 
 
+## The hero steps up to the orders board, with a van in the yard.
+func _open_orders() -> void:
+	_game.state.unlocked.append("van")
+	_game.rules._on_built("van")
+	_game.rules.story.news.clear()
+	_game.rules.deliveries.update(WallClock.now_ms())
+	_game.rules.orders_asked = true
+
+
+func _check_orders() -> void:
+	var board: OrdersBoard = _game.orders
+	_expect(board.visible, "stepping up to the orders board opens it")
+	_expect(board.size.y <= _hud().size.y + 0.5, "the orders board fits")
+	var send: Button = null
+	for b: Button in board.find_children("*", "Button", true, false):
+		if b.text.begins_with("Send") and not b.disabled and send == null:
+			send = b
+	_expect(send != null, "an order offers the van")
+	if send != null:
+		send.pressed.emit()
+	_expect(not _game.rules.deliveries.order_of("van").is_empty(), "the van takes the order")
+	_press_back()
+	_expect(not board.visible, "back closes the orders board")
+
+
 func _map_back() -> void:
 	_hud().empire.open()
 	var go: Button = null
@@ -430,6 +459,10 @@ func _check_home() -> void:
 	_expect(state.unlocked.has("mart") and state.towns.has("willowbrook"), "both towns are kept")
 	_expect(state.gems >= _before.gems, "the gems come back too")
 	_expect(state.current_town == "roadside" and not state.towns.has("roadside"), "Roadside is the town he's in")
+	# (Its story may have a card for him by now.)
+	_game.set_process(false)
+	for sheet: Sheet in _hud().sheets.opened():
+		sheet.close()
 
 
 func _leave() -> void:

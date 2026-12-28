@@ -73,6 +73,15 @@ func _panels() -> Dictionary:
 			_hud().shop.offer_double(12500.0),
 		"offer": func() -> void: _hud().shop.offer_boost("speed"),
 		"map": func() -> void: _hud().empire.open(),
+		"orders": func() -> void: _game.orders.open(),
+		"orders_sent": func() -> void:
+			var d: Deliveries = _game.rules.deliveries
+			for order: Dictionary in d.orders():
+				for van: String in _game.rules.van_ids:
+					if d.assign(order.id, van):
+						order.loaded = 3
+						order.special = "buyer"
+			_game.orders.open(),
 		"play_all": _all_out,
 		"upgrades": func() -> void: _hud().upgrades.open("bay1", "Wash bay 1", func() -> Array[Dictionary]: return _game.rules.upgrades.rows("bay1"), func() -> float: return 900.0),
 	}

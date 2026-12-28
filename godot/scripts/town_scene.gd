@@ -36,6 +36,8 @@ var hero: PersonView
 var sites: SitesView
 var goods: GoodsView
 var job_view: JobView
+## The farm's delivery orders (null in towns without).
+var orders: OrdersBoard = null
 ## What the shop's things look like on the hero, the staff and the lot.
 var dresser: Dresser
 ## Points to the tutorial's next step, or a pad the hero can afford, when it's off screen.
@@ -187,6 +189,10 @@ func _ready() -> void:
 	shop.close_up = view3d.get_texture()
 	shop.on_view = _show_shop
 	hud.add_shop(shop)
+	if rules is FarmRules:
+		orders = OrdersBoard.new(rules)
+		orders.on_send = (rules as FarmRules).send_order
+		hud.sheets.add_child(orders)
 	hud.daily.on_shop = func() -> void:
 		joystick.reset()
 		sounds.play("click")
@@ -933,6 +939,16 @@ func _show_story() -> void:
 	elif not rules.on_board and hud.board_open():
 		hud.close_board()
 	_was_on_board = rules.on_board
+	if orders != null:
+		orders.update(get_process_delta_time())
+		var farm := rules as FarmRules
+		if farm.orders_asked:
+			farm.orders_asked = false
+			# (The autopilot sends the vans itself.)
+			if _autopilot == null and not hud.panel_open():
+				joystick.reset()
+				sounds.play("click")
+				orders.open()
 	rules.panel_open = hud.panel_open()
 
 
