@@ -948,9 +948,9 @@ export function createFarmGame(
     }
     const pile = cash.fullestPile();
     if (pile) return { at: pile.at, text: 'guideCash' };
-    // The first eggs: pack a carton, then take it to the stand.
+    // The first eggs: pack a carton, then take it to the stand. (Not with a full back: there's no room for one.)
     const coop = livestock.first('hens');
-    if (coop && !state.flags.includes(packedFlag) && livestock.packs(coop.id) > 0) return { at: dropAt(coop.zone), text: 'guideEggs' };
+    if (coop && !playerCarry.full && !state.flags.includes(packedFlag) && livestock.packs(coop.id) > 0) return { at: dropAt(coop.zone), text: 'guideEggs' };
     if (playerCarry.count('eggs') > 0 && stock.stock(stand.id, 'eggs') === 0) return { at: dropAt(stand.spot.zone), text: 'guideStock' };
     // Someone waiting at an empty stand: go and pick more.
     if (waiting && stock.total(stand.id) === 0 && !state.unlocked.includes('farmhand')) return harvestOrStock();

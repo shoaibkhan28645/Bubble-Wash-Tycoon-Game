@@ -3,10 +3,14 @@
 // <model>_neck with <model>_head on it (and on that the jaw, eyes and ears),
 // <model>_leg_* each with a <model>_shin_* at the knee, <model>_tail with
 // <model>_tail_tip, and <model>_mesh, the body (which swells as she breathes).
-import type { Object3D } from 'three';
+import { Quaternion, Vector3, type Object3D } from 'three';
 import type { CowPose } from '../../systems/cows';
+import { BLOB_SHADOW } from './actors';
 
 const LEGS = ['fl', 'fr', 'bl', 'br'];
+const UP = new Vector3(0, 1, 0);
+const heading = new Quaternion();
+const upright = new Quaternion();
 
 export class CowRig {
   private readonly legs: { thigh: Object3D; shin: Object3D }[];
@@ -19,6 +23,8 @@ export class CowRig {
   private readonly tip?: Object3D;
   private readonly body?: Object3D;
   private readonly jawX: number;
+  private readonly shadow?: Object3D;
+  private readonly shadowUp: number;
 
   constructor(
     readonly model: Object3D,
@@ -45,12 +51,20 @@ export class CowRig {
     this.body = part('mesh');
     for (const joint of [this.neck, this.head]) if (joint) joint.rotation.order = 'YXZ';
     this.jawX = this.jaw?.position.x ?? 0;
+    this.shadow = model.getObjectByName(BLOB_SHADOW) ?? undefined;
+    this.shadowUp = this.shadow?.position.y ?? 0;
   }
 
   apply(pose: CowPose): void {
     const { model } = this;
     model.position.set(pose.x, pose.y, pose.z);
     model.rotation.set(pose.pitch, pose.heading, pose.roll);
+    if (this.shadow) {
+      // Flat on the ground however she's tipped, rolled or lowered (lying down): it only turns with her.
+      upright.copy(model.quaternion).invert();
+      this.shadow.position.set(0, this.shadowUp - pose.y, 0).applyQuaternion(upright);
+      this.shadow.quaternion.copy(upright).multiply(heading.setFromAxisAngle(UP, pose.heading));
+    }
     this.legs.forEach(({ thigh, shin }, i) => {
       const leg = pose.legs[i]!;
       thigh.rotation.z = leg.abduct;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { newDaily, newGame, newWardrobe, newTownState } from '../src/core/gameState';
 import { MIGRATIONS, SAVE_VERSION, migrate, parseSave, serialize, type Migration } from '../src/core/migrate';
+import { addProgress, rollDay, type MissionKind } from '../src/systems/daily';
 
 // Every save version ever shipped gets a fixture here, and must keep loading.
 const fixtures = import.meta.glob<string>('./fixtures/save-v*.json', {
@@ -185,6 +186,33 @@ describe('old saves', () => {
     const { state } = parseSave(fixtures['./fixtures/save-v5.json']!);
     expect(state.daily).toMatchObject({ date: '2026-10-28', progress: [12, 8, 400], claimed: [false, true, false], loginDay: 3 });
     expect(state.boostSeconds).toBe(75);
+  });
+
+  it('keeps which town the missions are for, and the other towns\' sets of the day', () => {
+    const state = newGame();
+    state.unlocked = ['bay1'];
+    rollDay(state, '2026-10-28');
+    addProgress(state, state.daily.missions[0] as MissionKind, 1);
+    const wash = { missions: state.daily.missions, progress: state.daily.progress };
+    rollDay(state, '2026-10-28', 'farm');
+    addProgress(state, state.daily.missions[0] as MissionKind, 1);
+    const farm = { missions: state.daily.missions, progress: state.daily.progress };
+    // Closed on the farm and opened again: the farm's missions, with their progress, and nothing dealt afresh.
+    const { state: loaded } = parseSave(serialize(state));
+    expect(loaded.daily).toEqual(state.daily);
+    expect(rollDay(loaded, '2026-10-28', 'farm')).toBe(false);
+    expect(loaded.daily).toMatchObject({ town: 'farm', ...farm });
+    // Back at the car wash the same day: its own set, as it was left.
+    rollDay(loaded, '2026-10-28', 'carWash');
+    expect(loaded.daily).toMatchObject({ town: 'carWash', ...wash });
+  });
+
+  it('drops a town\'s kept missions that don\'t add up, and towns it doesn\'t know', () => {
+    const good = { date: '2026-10-28', missions: ['wash'], goals: [15], progress: [4], claimed: [false] };
+    const daily = { ...newDaily(), town: 'moon', stash: { carWash: good, farm: { ...good, goals: [] }, park: 'x', moon: good } };
+    const { state } = parseSave(JSON.stringify({ version: SAVE_VERSION, daily }));
+    expect(state.daily.town).toBeUndefined();
+    expect(state.daily.stash).toEqual({ carWash: good });
   });
 
   it('gives players from before v7 an empty contracts board and no goals yet', () => {

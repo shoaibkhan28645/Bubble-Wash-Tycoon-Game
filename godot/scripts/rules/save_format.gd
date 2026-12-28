@@ -206,9 +206,7 @@ static func _daily(value: Variant) -> Dictionary:
 		"loginDate": _day(value.get("loginDate")),
 		"carOfDayDate": _day(value.get("carOfDayDate")),
 	}
-	# Which kind of town today's missions are for, and other towns' sets of today kept while away. (The web game's
-	# reader drops both, so a reload away from the car wash files that town's missions under the car wash's and
-	# loses their progress; kept here.)
+	# Which kind of town today's missions are for, and the other towns' sets of today kept while away.
 	if value.get("town") in MISSION_TOWNS:
 		out.town = value.town
 	if value.get("stash") is Dictionary:

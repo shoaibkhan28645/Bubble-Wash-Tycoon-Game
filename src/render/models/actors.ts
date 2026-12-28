@@ -145,9 +145,13 @@ function shown(object: Object3D): boolean {
 
 export const blobShadows = new BlobShadows();
 
+/** What a blob shadow's marker is called, on the object it belongs to. */
+export const BLOB_SHADOW = 'blob-shadow';
+
 /** Soft blob shadow just above the ground, as a child of the object it belongs to. */
 export function blobShadow(width: number, length: number, height = 0, shape: BlobShape = 'round'): Object3D {
   const marker = new Object3D();
+  marker.name = BLOB_SHADOW;
   marker.scale.set(width, 1, length);
   // (Above every floor and painted line it can lie on: the terminal's floor is 3 cm up, its carpet 3.5, the
   // airfield's paint 4.5; level with one of them it flickers in and out of it.)

@@ -758,8 +758,7 @@ func _guide(_dt: float) -> Dictionary:
 	var pile := cash.fullest_pile()
 	if not pile.is_empty():
 		return _step(pile.at, "guideCash")
-	# The first eggs: pack a carton, then take it to the stand. (Not with a full back, which has no room for one: the
-	# web game's hand points there all the same.)
+	# The first eggs: pack a carton, then take it to the stand. (Not with a full back: there's no room for one.)
 	var coop := livestock.first("hens")
 	if coop != null and not hero_carry.full() and not state.has_flag(_flag("packed")) and livestock.packs(coop) > 0:
 		return _step(coop.zone.get_center(), "guideEggs")

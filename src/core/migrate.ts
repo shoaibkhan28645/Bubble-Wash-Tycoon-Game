@@ -1,6 +1,7 @@
-import { newDaily, newGame, newTownState, newWardrobe, type Build, type Contract, type ContractsState, type DailyState, type DeliveriesState, type GameState, type GoalsState, type Loadout, type Order, type TownState, type WardrobeState } from './gameState';
+import { newDaily, newGame, newTownState, newWardrobe, type Build, type Contract, type ContractsState, type DailyState, type DeliveriesState, type GameState, type GoalsState, type Loadout, type MissionSet, type Order, type TownState, type WardrobeState } from './gameState';
 import { START_TOWN_ID } from './towns';
 import { UPGRADES } from './config';
+import type { MissionTown } from '../systems/daily';
 import { upgradeCost } from '../systems/economy';
 
 /** Bump when the save shape changes, and add a migration for the old version. */
@@ -328,11 +329,13 @@ function goalsState(value: unknown): GoalsState {
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Today's missions are kept only if all their lists line up; otherwise they're picked again. */
-function dailyState(value: unknown): DailyState {
-  const fresh = newDaily();
-  if (!isObject(value)) return fresh;
-  const date = (v: unknown) => (typeof v === 'string' && DATE.test(v) ? v : '');
+const dateOf = (v: unknown) => (typeof v === 'string' && DATE.test(v) ? v : '');
+
+/** The kinds of town missions are dealt for. */
+const MISSION_TOWNS: readonly string[] = ['carWash', 'farm', 'park', 'airport'] satisfies MissionTown[];
+
+/** A day's missions, kept only if all their lists line up; otherwise they're picked again. */
+function missionSet(value: Record<string, unknown>): MissionSet {
   const missions = Array.isArray(value.missions) ? value.missions.filter((m): m is string => typeof m === 'string') : [];
   const numbers = (v: unknown) => (Array.isArray(v) ? v.map((n) => nonNegative(n, 0)) : []);
   const goals = numbers(value.goals);
@@ -341,15 +344,32 @@ function dailyState(value: unknown): DailyState {
   const n = missions.length;
   const consistent = goals.length === n && progress.length === n && claimed.length === n;
   return {
-    date: consistent ? date(value.date) : '',
+    date: consistent ? dateOf(value.date) : '',
     missions: consistent ? missions : [],
     goals: consistent ? goals : [],
     progress: consistent ? progress : [],
     claimed: consistent ? claimed : [],
-    loginDay: Math.min(6, Math.floor(nonNegative(value.loginDay, 0))),
-    loginDate: date(value.loginDate),
-    carOfDayDate: date(value.carOfDayDate),
   };
+}
+
+function dailyState(value: unknown): DailyState {
+  if (!isObject(value)) return newDaily();
+  const daily: DailyState = {
+    ...missionSet(value),
+    loginDay: Math.min(6, Math.floor(nonNegative(value.loginDay, 0))),
+    loginDate: dateOf(value.loginDate),
+    carOfDayDate: dateOf(value.carOfDayDate),
+  };
+  // Which kind of town today's missions are for, and the other towns' sets of today kept while away.
+  if (typeof value.town === 'string' && MISSION_TOWNS.includes(value.town)) daily.town = value.town;
+  if (isObject(value.stash)) {
+    const kept = Object.entries(value.stash).flatMap(([town, set]): [string, MissionSet][] => {
+      const read = MISSION_TOWNS.includes(town) && isObject(set) ? missionSet(set) : null;
+      return read?.date ? [[town, read]] : [];
+    });
+    if (kept.length > 0) daily.stash = Object.fromEntries(kept);
+  }
+  return daily;
 }
 
 /** Board slots with readable numbers; anything odd becomes an empty slot that fills straight away. */

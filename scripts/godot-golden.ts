@@ -569,7 +569,10 @@ const broken = `{"version":17,"savedAt":-5,"cash":"lots","gems":12.7,"currentTow
 "loadouts":[{"name":"A very long loadout name that goes past the limit","items":{"head":"hat1","x":""},"town":"roadside","auto":true},5,{"name":3},{"auto":"yes"},{},{}]}}`;
 const daily = `{"version":17,"daily":{"date":"2026-12-09","missions":["a",4,"b"],"goals":[1,-2],"progress":[0,"x"],"claimed":[true,1],"loginDay":3},"wardrobe":7,"contracts":[]}`;
 const newer = JSON.stringify({ ...JSON.parse(serialize(played)), version: 18, futureField: { x: 1 } });
-for (const text of ['', 'not json', '[1,2]', 'null', '"text"', '{"version":17}', serialize(newGame()), serialize(played), broken, daily, newer]) {
+// Closed on the farm: which town the missions are for, and the car wash's set of the day (with some that can't be read).
+const set = '"date":"2026-12-09","missions":["wash"],"goals":[15],"progress":[4],"claimed":[false]';
+const away = `{"version":17,"daily":{${set},"town":"farm","stash":{"carWash":{${set}},"park":{${set.replace('[4]', '[]')}},"airport":7,"moon":{${set}}}}}`;
+for (const text of ['', 'not json', '[1,2]', 'null', '"text"', '{"version":17}', serialize(newGame()), serialize(played), broken, daily, away, newer]) {
   const { state, status } = parseSave(text);
   add('save_parse', [text], { status, save: JSON.parse(serialize(state)) });
 }

@@ -1,14 +1,18 @@
 import { START_TOWN_ID } from './towns';
 
-/** Login calendar, daily missions and the Car of the Day; missions reset each local day. */
-export interface DailyState {
+/** A day's missions in one kind of town. */
+export interface MissionSet {
   /** Local date (YYYY-MM-DD) the missions below are for; '' before the first day. */
   date: string;
-  /** Today's mission ids, their goals, progress and whether the reward was taken. */
+  /** The mission ids, their goals, progress and whether the reward was taken. */
   missions: string[];
   goals: number[];
   progress: number[];
   claimed: boolean[];
+}
+
+/** Login calendar, daily missions and the Car of the Day; missions reset each local day. */
+export interface DailyState extends MissionSet {
   /** Calendar days claimed in the current 7-day round (0–6): the next claim is day loginDay + 1. */
   loginDay: number;
   /** Local date of the last calendar claim. Missed days just pause the calendar. */
@@ -17,7 +21,7 @@ export interface DailyState {
   carOfDayDate: string;
   /** The kind of town today's missions are for (the car wash's when not given), and another town's set of today, kept while away. */
   town?: string;
-  stash?: Record<string, { date: string; missions: string[]; goals: number[]; progress: number[]; claimed: boolean[] }>;
+  stash?: Record<string, MissionSet>;
 }
 
 /** A pad under construction: when it's done (wall-clock ms), and whether the ad already halved it. */
