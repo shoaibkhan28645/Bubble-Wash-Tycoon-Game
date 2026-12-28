@@ -183,6 +183,8 @@ func _init(labels: WorldLabels, rules: TownRules, town: TownView) -> void:
 	pointer.resized.connect(pointer.queue_redraw)
 	_words_pin = _labels.add(_words_box, Vector3.ZERO, WorldLabels.Anchor.BOTTOM)
 	_words_pin.keep_on_screen = true
+	_labels.keep_in_front(_hand_pin)
+	_labels.keep_in_front(_words_pin)
 	_hand_pin.shown = false
 	_words_pin.shown = false
 

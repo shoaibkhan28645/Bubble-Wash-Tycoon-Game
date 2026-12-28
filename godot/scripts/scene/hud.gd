@@ -83,6 +83,7 @@ var ad_label: Callable = func(words: String) -> String: return "📺 " + words
 var privacy_out: Callable = func() -> bool: return false
 var on_privacy: Callable = func() -> void: pass
 var _privacy: Button
+var _look_button: Button
 var _welcome_twice: Button
 var _welcome_made := 0.0
 var _board: Sheet
@@ -335,6 +336,9 @@ func _build_settings() -> void:
 		set_autopilot(true)
 		on_phone_test.call())
 	_panel.body.add_child(test)
+	_look_button = Sheet.button("")
+	_look_button.visible = false
+	_panel.body.add_child(_look_button)
 	_privacy = Sheet.button("Ad privacy choices")
 	_privacy.pressed.connect(func() -> void:
 		_panel.close()
@@ -357,6 +361,15 @@ func _build_settings() -> void:
 		else:
 			_privacy.visible = privacy_out.call()
 			_panel.open())
+
+
+## The trial version's button in the settings: to a look round Willowbrook finished, or (`there`) back.
+func offer_look_round(go: Callable, there: bool) -> void:
+	_look_button.text = "Back to my own game" if there else "See Willowbrook finished"
+	_look_button.visible = true
+	_look_button.pressed.connect(func() -> void:
+		_panel.close()
+		go.call())
 
 
 ## A button at a sheet's foot that closes it.

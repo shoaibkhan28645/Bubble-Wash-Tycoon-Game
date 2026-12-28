@@ -81,8 +81,10 @@ var _welcome := {}
 ## Wall-clock ms the game was put away (0: it's in front).
 var _away_since := 0.0
 ## What goes along to the next town: the save, the ads and the store (each is only ever started once), and whether the
-## game was playing itself.
+## game was playing itself; or, back from a look round the finished farm, the phone's own things alone.
 static var _carried := {}
+## Looking round the finished farm (`_look_round`): a copy of the game, never saved.
+var _looking_round := false
 ## The phone's ads and store, once started.
 var _ads: AdMob = null
 var _store: Purchases.Backend = null
@@ -106,7 +108,8 @@ func _ready() -> void:
 	var test_run := args.has("--autopilot") or args.has("--phone-test") or args.has("--fresh")
 	var travelled := _carried
 	_carried = {}
-	saves = travelled.saves if not travelled.is_empty() else SaveStore.new(not test_run)
+	saves = travelled.saves if travelled.has("saves") else SaveStore.new(not test_run)
+	_looking_round = travelled.get("looking round", false)
 	if test_run and travelled.is_empty():
 		_start_with(args)
 	state = saves.state
@@ -156,6 +159,8 @@ func _ready() -> void:
 		_autopilot = Autopilot.new(rules) if on else null
 		joystick.reset()
 	hud.on_phone_test = _start_phone_test
+	if Purchases.trial(OS.get_user_data_dir()) or args.has("--look-round"):
+		hud.offer_look_round(_look_round, _looking_round)
 	hud.on_card_closed = func() -> void:
 		rules.story.close_news()
 		_pause_between()
@@ -340,8 +345,35 @@ func _travel(id: String) -> void:
 	_save("the trip")
 	# The next town reads what was saved, as if the game had been closed and opened there.
 	saves.state = SaveFormat.parse(SaveFormat.serialize(state)).state
-	_carried = {"saves": saves, "ads": _ads, "store": _store, "autopilot": _autopilot != null}
+	_carried = {"saves": saves, "ads": _ads, "store": _store, "autopilot": _autopilot != null, "looking round": _looking_round}
 	# This scene has nothing more to save.
+	saves = null
+	go.call()
+
+
+## The trial version's look round Willowbrook with everything built (48 minutes of play away, and 85 more to finish),
+## for checking it on a phone: a copy of the game that's never saved. From there, back to the game as it was.
+func _look_round() -> void:
+	if _leaving:
+		return
+	_leaving = true
+	joystick.reset()
+	_save("before a look round" if not _looking_round else "after a look round")
+	note("back to the saved game" if _looking_round else "a look round Willowbrook, finished (nothing's saved there)")
+	_show_loading()
+	set_process(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	rules.purchases.stop()
+	_carried = {"ads": _ads, "store": _store}
+	if not _looking_round:
+		var copy := SaveStore.new(false)
+		copy.state = SaveFormat.parse(SaveFormat.serialize(state)).state
+		if copy.state.current_town != "willowbrook":
+			Empire.switch_town(copy.state, "willowbrook")
+		_build_there(copy.state, "all")
+		copy.state.cash = maxf(copy.state.cash, 250000.0)
+		_carried.merge({"saves": copy, "looking round": true})
 	saves = null
 	go.call()
 
@@ -1024,16 +1056,20 @@ func _start_with(args: PackedStringArray) -> void:
 	for arg in args:
 		if arg.begins_with("--town="):
 			Empire.switch_town(state, arg.trim_prefix("--town="))
-	Data.use_town(state.current_town)
 	for arg in args:
 		if arg.begins_with("--built="):
-			var ids := arg.trim_prefix("--built=")
-			for pad in Data.pads:
-				if (ids == "all" or ids.split(",").has(pad.id)) and not state.unlocked.has(pad.id):
-					state.unlocked.append(pad.id)
-			for name in ["washed", "collected", "supplied", "upgraded", "fueled"]:
-				state.flags.append(name)
-			for name in ["served", "stocked", "packed", "bottled", "baked", "sent"]:
-				state.flags.append("%s:%s" % [name, state.current_town])
+			_build_there(state, arg.trim_prefix("--built="))
 		elif arg.begins_with("--cash="):
 			state.cash = arg.trim_prefix("--cash=").to_float()
+
+
+## Has pads of the town `there` is in built already ("all", or a comma-separated list), and its first steps learnt.
+static func _build_there(there: GameState, ids: String) -> void:
+	Data.use_town(there.current_town)
+	for pad in Data.pads:
+		if (ids == "all" or ids.split(",").has(pad.id)) and not there.unlocked.has(pad.id):
+			there.unlocked.append(pad.id)
+	for name in ["washed", "collected", "supplied", "upgraded", "fueled"]:
+		there.flags.append(name)
+	for name in ["served", "stocked", "packed", "bottled", "baked", "sent"]:
+		there.flags.append("%s:%s" % [name, there.current_town])

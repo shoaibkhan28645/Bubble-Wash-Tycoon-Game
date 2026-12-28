@@ -27,6 +27,8 @@ class Pin:
 
 
 var _pins: Array[Pin] = []
+## Drawn over all the others (the guide's hand and words: they must be readable at a stand with its stock label).
+var _front: Array[Control] = []
 
 
 func _init() -> void:
@@ -38,9 +40,16 @@ func _init() -> void:
 func add(control: Control, at: Vector3, anchor := Anchor.CENTER) -> Pin:
 	control.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(control)
+	for front in _front:
+		move_child(front, -1)
 	var pin := Pin.new(control, at, anchor)
 	_pins.append(pin)
 	return pin
+
+
+## Keeps a label in front of the others, those added later too.
+func keep_in_front(pin: Pin) -> void:
+	_front.append(pin.control)
 
 
 ## How many labels are pinned.
@@ -50,6 +59,7 @@ func count() -> int:
 
 func remove(pin: Pin) -> void:
 	_pins.erase(pin)
+	_front.erase(pin.control)
 	pin.control.queue_free()
 
 

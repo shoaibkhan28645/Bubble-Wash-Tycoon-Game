@@ -84,6 +84,12 @@ func _init() -> void:
 	_steps.append(_arrived.bind("roadside"))
 	_steps.append(_check_home)
 	_steps.append(func() -> void: pass)
+	_steps.append(_look_round)
+	_steps.append(_arrived.bind("willowbrook"))
+	_steps.append(_check_look_round)
+	_steps.append(_arrived.bind("roadside"))
+	_steps.append(_check_own_game)
+	_steps.append(func() -> void: pass)
 	_steps.append(_leave)
 
 
@@ -463,6 +469,34 @@ func _check_home() -> void:
 	_expect(state.gems >= _before.gems, "the gems come back too")
 	_expect(state.current_town == "roadside" and not state.towns.has("roadside"), "Roadside is the town he's in")
 	# (Its story may have a card for him by now.)
+	_hold_still()
+
+
+## The trial version's look round the finished farm, from the settings.
+func _look_round() -> void:
+	_game.set_process(true)
+	_game.go = _change
+	_hud().offer_look_round(_game._look_round, false)
+	_expect(_hud()._look_button.visible, "the settings offer a look round Willowbrook")
+	_hud()._look_button.pressed.emit()
+
+
+func _check_look_round() -> void:
+	var state: GameState = _game.state
+	_expect(_game._looking_round and _game.town is FarmView, "the look round is at the farm")
+	_expect(Data.pads.all(func(pad: Dictionary) -> bool: return state.unlocked.has(pad.id)), "everything's built there")
+	_expect(not _game.saves.enabled, "a look round is never saved")
+	_game.go = _change
+	_game._look_round()
+
+
+## (A test run saves nothing, so his own game is a new one here.)
+func _check_own_game() -> void:
+	_expect(not _game._looking_round and not _game.state.towns.has("willowbrook"), "and back: nothing of the look round is kept")
+	_hold_still()
+
+
+func _hold_still() -> void:
 	_game.set_process(false)
 	for sheet: Sheet in _hud().sheets.opened():
 		sheet.close()
