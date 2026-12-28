@@ -249,7 +249,7 @@ const SWING_OUT = 0.95;
  * far end, back west along the north shore and in again, wide of the
  * fireworks barge. In the lake's own terms (its middle, and its half widths).
  */
-const BOAT_LOOP: [number, number][] = [
+export const BOAT_LOOP: [number, number][] = [
   [-0.19, 0.6],
   [0.27, 0.67],
   [0.7, 0.42],
@@ -259,7 +259,7 @@ const BOAT_LOOP: [number, number][] = [
   [-0.22, -0.6],
 ];
 /** A lane's mouth is this far out past its outer berth (metres). */
-const BOAT_LANE = 1.0;
+export const BOAT_LANE = 1.0;
 /** How far apart the boats set off (seconds, at most, and as a share of the ride), and the share of a trip spent speeding up and slowing down. */
 const BOAT_GAP = 2.2;
 const BOAT_GAP_SHARE = 0.11;

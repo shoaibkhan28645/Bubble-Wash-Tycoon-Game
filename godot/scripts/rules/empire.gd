@@ -3,7 +3,7 @@ class_name Empire
 ## and which are still to come; and the trip from one to another (src/core/empire.ts, core/boot.ts).
 
 ## The towns this version of the game has.
-const TOWNS := ["roadside", "willowbrook"]
+const TOWNS := ["roadside", "willowbrook", "starlight"]
 
 
 ## The rules of the town being played, on its own map (a save from a newer version, in a town this one doesn't have,
@@ -12,7 +12,12 @@ static func open_town(state: GameState, rand: Callable = randf) -> TownRules:
 	if not TOWNS.has(state.current_town):
 		switch_town(state, TOWNS[0])
 	Data.use_town(state.current_town)
-	return FarmRules.new(state, rand) if state.current_town == "willowbrook" else RoadsideRules.new(state, false, rand)
+	match state.current_town:
+		"willowbrook":
+			return FarmRules.new(state, rand)
+		"starlight":
+			return ParkRules.new(state, rand)
+	return RoadsideRules.new(state, false, rand)
 
 
 ## Makes `id` the town being played: the current town's progress goes into state.towns, and the new town's comes out of

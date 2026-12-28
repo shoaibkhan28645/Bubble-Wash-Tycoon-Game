@@ -8,13 +8,15 @@ extends RefCounted
 
 ## Hire pad id -> the role's key in characters.json "staff".
 const ROLES := {"washer": "washer", "runner": "runner", "dryerStaff": "dryer", "cashier": "cashier", "valet": "valet", "manager": "manager", "garage": "detailer", "attendant": "attendant", "clerk": "clerk",
-	"standhand": "standhand", "farmhand": "farmhand", "eggcollector": "eggcollector", "milker": "milker", "baker": "baker", "marketstaff": "marketstaff", "orchardhand": "orchardhand"}
+	"standhand": "standhand", "farmhand": "farmhand", "eggcollector": "eggcollector", "milker": "milker", "baker": "baker", "marketstaff": "marketstaff", "orchardhand": "orchardhand",
+	"seller": "seller", "operator": "operator", "vendor": "vendor", "mechanic": "mechanic", "snackrunner": "snackrunner", "janitor": "janitor", "boats": "dockhand", "mascot": "mascot", "crew": "crew"}
 ## Stations each role works.
-const WORKS := {"washer": ["bay"], "dryerStaff": ["dryer", "wax"], "garage": ["garage", "wax"], "attendant": ["pump"], "clerk": ["counter"], "standhand": ["stand"], "marketstaff": ["stall"]}
+const WORKS := {"washer": ["bay"], "dryerStaff": ["dryer", "wax"], "garage": ["garage", "wax"], "attendant": ["pump"], "clerk": ["counter"], "standhand": ["stand"], "marketstaff": ["stall"],
+	"seller": ["booth", "cart", "giftshop"], "vendor": ["ringtoss", "burger"]}
 ## Roles that carry a stack on their back: supplies, or crates of produce.
-const CARRIES := ["runner", "farmhand", "eggcollector", "milker", "baker", "orchardhand"]
+const CARRIES := ["runner", "farmhand", "eggcollector", "milker", "baker", "orchardhand", "snackrunner"]
 ## What each worker holds while working a station.
-const TOOLS := {"washer": "sponge", "dryerStaff": "towel", "garage": "polisher", "attendant": "nozzle", "manager": "clipboard", "farmhand": "can"}
+const TOOLS := {"washer": "sponge", "dryerStaff": "towel", "garage": "polisher", "attendant": "nozzle", "manager": "clipboard", "farmhand": "can", "mechanic": "wrench", "janitor": "broom"}
 
 ## The manager's note at each stop of the round; a stop given up on after this long (a car in the way).
 const NOTE_SECONDS := 2.6
@@ -52,6 +54,8 @@ class Helper:
 	var act_face: Variant = null
 	## The tool's in hand while they walk (the farmhand's full watering can).
 	var holding := false
+	## How many times they've waved (the park's mascot, at the crowd): the scene waves them each time it goes up.
+	var waves := 0
 	## The cashier bent over a pile.
 	var hold := 0.0
 	## The manager: which stop of the round, how long at it, and keeping an eye on a golden VIP.
@@ -121,13 +125,15 @@ class Helper:
 var helpers: Array[Helper] = []
 ## How each of a town's own carrying roles plans its round, by role: (carrier, at: Vector2) -> Vector2 or null (home).
 var carry_plans := {}
+## How each of a town's own walking roles plans its round, by role: (at: Vector2) -> Vector2 or null (home).
+var walk_plans := {}
 ## Extra speed (a multiplier) and carry (items) per role: {"farmhand": {"speed", "carry"}} once the pickup's here.
 var bonuses := {}
 var _layout: TownLayout
 var _state: GameState
 var _cash: CashSystem
 var _nav: NavGrid
-var _nav_key := ""
+var _nav_key := 0
 
 
 func _init(layout: TownLayout, state: GameState, cash: CashSystem) -> void:
@@ -242,6 +248,10 @@ func update(dt: float, stations: Array[Station], supplies: Supplies, obstacles: 
 		elif carry_plans.has(helper.role):
 			helper.assigned = null
 			var to: Variant = carry_plans[helper.role].call(helper.carrier, helper.position)
+			helper.target = to if to != null else _home(helper.role)
+		elif walk_plans.has(helper.role):
+			helper.assigned = null
+			var to: Variant = walk_plans[helper.role].call(helper.position)
 			helper.target = to if to != null else _home(helper.role)
 		elif helper.role == "cashier":
 			_plan_cashier(dt, helper)
@@ -390,9 +400,7 @@ func _take_break(dt: float, helper: Helper) -> bool:
 
 ## Rebuilds the walkable grid when something solid is built.
 func _refresh_nav(obstacles: Array[Rect2]) -> void:
-	var key := ""
-	for o in obstacles:
-		key += "%s,%s|" % [o.position.x, o.position.y]
+	var key := obstacles.hash()
 	if key == _nav_key:
 		return
 	_nav_key = key

@@ -2,7 +2,7 @@ class_name Autopilot
 extends RefCounted
 ## Plays a town the way the web game's play-test bot does (scripts/playthrough.cjs, its `decide` and `steer`):
 ## the tutorial's hand first, then a rush job, then the pad on show once it's affordable, a pile worth fetching, a car waiting at a
-## station nobody works (at the farm, a villager at a counter), the cheapest upgrade at most a quarter of the next pad's price, and otherwise it waits on the
+## station nobody works (at the farm and the park, someone at a counter), the cheapest upgrade at most a quarter of the next pad's price, and otherwise it waits on the
 ## next pad. It walks round what's built (the rush jobs' walking grid; it slides past cars, and side-steps when
 ## stuck) and gives up a while on anything it has gone for for a minute. Used by the headless tests, and in the game as a debug autopilot (`-- --autopilot`).
 
@@ -91,8 +91,8 @@ func _decide() -> Dictionary:
 		var share := 0.2 * (next_cost if has_next else maxf(1000.0, s.cash))
 		if in_pile >= 0.5 * cap or in_pile >= share or (has_next and s.cash + in_pile >= r.pads.owed()):
 			return {"at": pile.at, "why": "cash"}
-	# Someone waiting at a station nobody works: a car (wash it, fill it up...: stand beside it), or a villager at a
-	# farm's counter (behind it).
+	# Someone waiting at a station nobody works: a car (wash it, fill it up...: stand beside it), or a villager or
+	# a visitor at a counter (behind it).
 	var best := _waiting_at_a_station(now)
 	if not best.is_empty():
 		return best
@@ -119,9 +119,9 @@ func _waiting_at_a_station(now: float) -> Dictionary:
 	var r := _rules
 	var hero := r.hero.position
 	var best := {}
-	if r is FarmRules:
-		for c: WalkUps.Counter in r.walkups.counters:
-			if c.front() == null or r.staff.rate_for(c) > 0.0 or not _ok("station:" + c.id, now):
+	if r is FarmRules or r is ParkRules:
+		for c: WalkUps.Counter in (r.walkups if r is FarmRules else r.crowd).counters:
+			if c.front() == null or c.out_of_stock or r.staff.rate_for(c) > 0.0 or not _ok("station:" + c.id, now):
 				continue
 			if best.is_empty() or hero.distance_to(c.at) < hero.distance_to(best.at):
 				best = {"at": c.at, "why": "station:" + c.id}

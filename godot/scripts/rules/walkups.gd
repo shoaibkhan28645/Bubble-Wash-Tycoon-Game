@@ -58,6 +58,8 @@ class Counter:
 	var enter: Array[Vector2] = []
 	var exit: Array[Vector2] = []
 	var aside: Vector2
+	## Out of what it sells (a park stall waiting for supplies): nothing to do there till it's restocked.
+	var out_of_stock := false
 	## Where a worker counts as serving, as the map has it (`zone` is that with some room round it).
 	var serving_zone: Rect2
 
@@ -77,8 +79,9 @@ class Counter:
 	func front() -> Visitor:
 		return line[0] if not line.is_empty() and line[0].state == WAITING else null
 
+	## Someone at the window to serve (and something to sell them): staff don't stand at a stall with nothing to sell.
 	func needs_work() -> bool:
-		return front() != null
+		return front() != null and not out_of_stock
 
 	func is_idle() -> bool:
 		return line.is_empty()

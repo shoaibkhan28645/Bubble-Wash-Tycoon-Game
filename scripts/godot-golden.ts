@@ -57,6 +57,17 @@ import { WalkUps } from '../src/systems/walkups';
 import { FarmTraffic, type LegPlan } from '../src/systems/farmTraffic';
 import { aroundCar, carIn } from '../src/systems/roadRules';
 import { NavGrid } from '../src/systems/nav';
+import { STARLIGHT } from '../src/core/starlight';
+import type { ParkLayout } from '../src/core/config';
+import { ParkCrowd, eveningAt, type ParkVisitor, type Ride } from '../src/systems/park';
+import { ParkSupplies, STALL_SUPPLY, type ParkSupply, type SupplyStall } from '../src/systems/parkSupplies';
+import { Litter } from '../src/systems/litter';
+import { shelfBonus, winPlush } from '../src/systems/prizes';
+import { Track, type TrackStyle } from '../src/render/track';
+import { PARK_SOLIDS } from '../src/render/models/park';
+import { Quaternion, Vector3 } from 'three';
+import type { Carrier } from '../src/systems/carry';
+import type { WalkUpCounter } from '../src/systems/walkups';
 
 type Case = { args: unknown[]; expect: unknown };
 const out: Record<string, Case[]> = {};
@@ -935,6 +946,186 @@ const seeded = (start: number, n = 1000): number[] => {
         }
       }
     }
+  }
+}
+
+// The park: its visitors keep to the paving (the way there's length agrees, as above; and how much of it is on the grass).
+{
+  const layout = STARLIGHT.layout as ParkLayout;
+  const solids = fixedSolids(layout);
+  for (const [id, boxes] of Object.entries(PARK_SOLIDS)) {
+    const at = layout.rides[id]?.at ?? layout.buildAt[id] ?? layout.pads[id];
+    if (at) for (const [hw, hd, dx = 0, dz = 0] of boxes) solids.push({ minX: at.x + dx - hw, maxX: at.x + dx + hw, minZ: at.z + dz - hd, maxZ: at.z + dz + hd });
+  }
+  const paved = [...layout.paths, layout.plaza];
+  const nav = new NavGrid(layout.walk, solids, 0.35, { paved, offPath: 2.5 });
+  const stops: Point[] = [...Object.values(layout.rides).flatMap((r) => [r.enter, r.exit.at(-1)!]), ...Object.values(layout.counters).flatMap((c) => [c.enter.at(-1)!, c.exit.at(-1)!]), layout.leave, ...layout.benches.benches!.seats.slice(0, 1)];
+  for (let i = 0; i < stops.length; i++) {
+    for (const j of [(i * 7 + 3) % stops.length, (i * 5 + 11) % stops.length, (i + 1) % stops.length]) {
+      if (i === j) continue;
+      let length = 0;
+      let at = stops[i]!;
+      for (const p of nav.findPath(at, stops[j]!)) {
+        length += Math.hypot(p.x - at.x, p.z - at.z);
+        at = p;
+      }
+      add('way_length', [layout.walk, solids, 0.35, stops[i]!, stops[j]!, paved, 2.5], length);
+    }
+  }
+  for (const t of [0, 100, 199.9, 200, 205, 210, 240, 269, 271, 279.5, 280, 481, 555]) add('evening_at', [t], eveningAt(t, TUNING.park.evening));
+  for (const n of [0, 3, 4, 7, 8, 12]) add('shelf_bonus', [n], shelfBonus(n));
+  for (const id of ['flume', 'coaster']) {
+    const track = new Track(layout.rides[id]!.track!, id as TrackStyle);
+    const at = new Vector3();
+    const turn = new Quaternion();
+    for (let k = 0; k < 25; k++) {
+      const s = track.distanceAt((k / 24) * track.lapSeconds);
+      track.frame(s + 1.6, at, turn);
+      add('track_frame', [id, (k / 24) * track.lapSeconds, 1.6], [s, ...at.toArray(), ...new Vector3(1, 0, 0).applyQuaternion(turn).toArray(), ...new Vector3(0, 1, 0).applyQuaternion(turn).toArray()]);
+    }
+    add('track_nearest', [id, 2.8, 25.8], track.nearest({ x: 2.8, z: 25.8 }));
+  }
+}
+
+// A day in the park, twice: visitors alone and in groups, a coach, a school trip and the Visitor of the Day; tickets,
+// stalls and their supplies, litter, plush toys, benches; rides built as it goes, launched by the hero, an operator or by
+// themselves, wearing out, serviced and mended; a storm, a rush, the mascot, and nobody behind the counters for a while.
+{
+  const layout = STARLIGHT.layout as ParkLayout;
+  const mid = (r: { minX: number; maxX: number; minZ: number; maxZ: number }): number[] => [(r.minX + r.maxX) / 2, (r.minZ + r.maxZ) / 2];
+  const door = mid(layout.shed!.door);
+  const at = (id: string): number[] => mid(layout.counters[id]!.zone);
+  for (const n of [0, 1]) {
+    const script = {
+      randoms: seeded(777 + n * 1234, 5000),
+      steps: 13000,
+      dt: 0.047,
+      stars: n === 0 ? 3.2 : 4.6,
+      // [step, what, pad, kind]
+      builds: [
+        [0, 'counter', 'booth', 'booth'], [0, 'ride', 'carousel', 'carousel'], [400, 'counter', 'cart', 'cart'], [900, 'benches', 'benches', ''],
+        [1200, 'ride', 'bumper', 'bumper'], [1800, 'shed', 'shed', ''], [2400, 'counter', 'ringtoss', 'ringtoss'], [3000, 'ride', 'teacups', 'teacups'],
+        [3600, 'counter', 'burger', 'burger'], [4200, 'ride', 'boats', 'boats'], [4900, 'ride', 'haunted', 'haunted'], [5600, 'ride', 'flume', 'flume'],
+        [6400, 'counter', 'giftshop', 'giftshop'], [7000, 'ride', 'coaster', 'coaster'],
+      ] as [number, string, string, string][],
+      // [from step, to step, how hard each counter's worked, by the hero]
+      work: [[0, 1500, 1, 0], [1500, 1501 + n * 900, 0, 0], [1501 + n * 900, 9000, 1.6, 1], [9000, 9400, 0, 0], [9400, 13000, 1.3, 0]],
+      // The hero's at each lever in turn, this long out of so long; the operator's a stop ahead; out for full loads from here to there.
+      hero: [300, 700],
+      staff: [500, 900],
+      waitFull: [5000, 6500],
+      wearScale: 3 + n * 2,
+      storm: [7600, 8600],
+      rush: [2000, 2900, 2],
+      calm: [-4.5, 11, 3000, 8000],
+      // Arrivals: step, what, how many.
+      extra: [[2600, 'group', 9], [5200, 'trip', 12], [6800, 'vip', 1], [10000, 'group', 7]] as [number, string, number][],
+      bus: [layout.busStop!.stop.x, layout.busStop!.stop.z],
+      bins: 8000,
+      truck: 640,
+      tours: [
+        [[...door, 60], [...at('cart'), 80], [...door, 50], [...at('ringtoss'), 70], [...at('burger'), 90]],
+        [[...door, 90], [...at('burger'), 60], [...at('giftshop'), 90], [0, 0, 100]],
+      ],
+      most: [3, 5],
+      pick: [[1.2, 0.4], 300],
+    };
+    const state = newGame();
+    state.stars = script.stars;
+    let drawn = 0;
+    let step = 0;
+    const rand = (): number => script.randoms[drawn++ % script.randoms.length]!;
+    let log: unknown[] = [];
+    const steps = ['walking', 'line', 'boarding', 'seated', 'offRide', 'toRest', 'resting', 'idle', 'regroup', 'leaving'];
+    const phases = ['loading', 'running', 'unloading'];
+    const supplies = new ParkSupplies(state);
+    const litter = new Litter(rand);
+    const backs = script.most.map((m) => new Back(m, 1));
+    const carriers = backs as unknown as Carrier<ParkSupply>[];
+    const crowd = new ParkCrowd(layout, state, () => 0.15 + n * 0.3, () => 0.2 - litter.patiencePenalty, null, (from, to) => (from.x === to.x && from.z === to.z ? [to] : [{ x: (from.x + to.x) / 2 + 1, z: (from.z + to.z) / 2 }, to]), {
+      onServed: (v, c) => {
+        supplies.use(c);
+        log.push([step, 'served', c.id, v.patience, v.basePay, v.manual]);
+        if (c.kind === 'ringtoss') log.push([step, 'plush', winPlush(state, rand)?.id ?? '']);
+      },
+      onGaveUp: (v, where) => log.push([step, 'left', where, v.at.x]),
+      onLaunch: (r, l) => log.push([step, 'launch', r.id, l.riders, l.full, l.perfect, l.by, l.serviced]),
+      onPerfectDay: (v) => log.push([step, 'perfect', v.wished]),
+      onBroken: (r) => log.push([step, 'broke', r.id]),
+      onFixed: (r, byHero) => log.push([step, 'fixed', r.id, byHero]),
+      onServiced: (r, byHero) => log.push([step, 'serviced', r.id, byHero]),
+      onLitter: (p) => {
+        const piece = litter.drop(p, step >= script.bins);
+        if (piece) log.push([step, 'litter', piece.at.x, piece.at.z, piece.kind]);
+      },
+      onWishes: (v) => log.push([step, 'wishes', [...v.wishes]]),
+    }, rand);
+    crowd.open = true;
+    const stalls = (): SupplyStall[] => crowd.counters.filter((c) => STALL_SUPPLY[c.kind]).map((c) => ({ id: c.id, kind: c.kind, zone: c.zone }));
+    crowd.stocked = (c) => supplies.hasStock(c);
+    crowd.canBreak = () => !crowd.rides.some((r) => r.broken);
+    const work = (c: WalkUpCounter): { rate: number; byPlayer: boolean } => {
+      const w = script.work.find(([from, to]) => step >= from! && step < to!)!;
+      return { rate: w[2]!, byPlayer: w[3] === 1 && crowd.counters.indexOf(c) === Math.floor(step / 200) % crowd.counters.length };
+    };
+    crowd.served = (c) => work(c).rate > 0;
+    const turn = ([on, of]: number[], ahead: number): number => (step % of! < on! ? (Math.floor(step / of!) + ahead) % crowd.rides.length : -1);
+    const lever = (r: Ride): { hero: boolean; staff: boolean; mechanic: boolean; waitFull: boolean } => {
+      const i = crowd.rides.indexOf(r);
+      const hero = turn(script.hero, 0) === i;
+      return { hero, staff: !hero && turn(script.staff, 1) === i, mechanic: r.broken && step % 1500 < 400, waitFull: step >= script.waitFull[0]! && step < script.waitFull[1]! };
+    };
+    const tour = backs.map(() => ({ i: 0, left: 0 }));
+    const seen: unknown[] = [];
+    for (; step < script.steps; step++) {
+      for (const [when, what, id, kind] of script.builds) {
+        if (when !== step) continue;
+        if (what === 'counter') {
+          crowd.addCounter(id, kind, null);
+          const stall = stalls().find((s) => s.id === id);
+          if (stall) supplies.fillStall(stall);
+        } else if (what === 'ride') {
+          const ride = crowd.addRide(id, kind)!;
+          ride.wearScale = script.wearScale;
+          // (A hair's turn, so no two seats are exactly as far from the steps and rounding doesn't pick one.)
+          ride.seatAt = (i) => ride.around(ride.def.seatStart + (i * 2 * Math.PI) / ride.seats.length + ride.angle + 0.013, ride.def.seatRadius);
+          if (step > 0) crowd.openRide(id);
+        } else if (what === 'benches') crowd.addBenches(id);
+        else supplies.openShed(stalls());
+      }
+      if (step === 0) crowd.parkFirst();
+      if (step === 6000) for (const r of crowd.rides) r.setSeats(r.def.seats + 2);
+      for (const [when, what, many] of script.extra) {
+        if (when !== step) continue;
+        const stop = { x: script.bus[0]!, z: script.bus[1]! };
+        if (what === 'group') crowd.spawnGroup(stop, many);
+        else if (what === 'trip') crowd.spawnTrip(stop, many);
+        else crowd.spawnVip();
+      }
+      crowd.storm = step >= script.storm[0]! && step < script.storm[1]!;
+      crowd.rush = step >= script.rush[0]! && step < script.rush[1]! ? { dirt: 'dusty', payMultiplier: script.rush[2]! } : null;
+      crowd.calm = step >= script.calm[2]! && step < script.calm[3]! ? { x: script.calm[0]!, z: script.calm[1]! } : null;
+      const busy = crowd.update(script.dt, work, lever);
+      backs.forEach((back, b) => {
+        const spots = script.tours[b]!;
+        const spot = spots[tour[b]!.i % spots.length]!;
+        back.position = { x: spot[0]!, z: spot[1]! };
+        if (++tour[b]!.left >= spot[2]!) tour[b] = { i: tour[b]!.i + 1, left: 0 };
+        back.timer = Math.max(0, back.timer - script.dt);
+      });
+      supplies.update(carriers, stalls(), layout.shed!.door);
+      if (step % script.truck === 0 && supplies.wantsTruck) log.push([step, 'truck', supplies.deliver()]);
+      if (step % (script.pick[1] as number) === 0) {
+        const [x, z] = litter.nearest({ x: 0, z: 5 }) ? [litter.nearest({ x: 0, z: 5 })!.at.x, litter.nearest({ x: 0, z: 5 })!.at.z] : [0, 0];
+        log.push([step, 'mess', litter.messAt({ x: 0, z: 5 }), litter.pickUp({ x, z }, 1.2).length]);
+      }
+      if (step % 100 === 0) {
+        const v = (p: ParkVisitor): unknown[] => [p.at.x, p.at.z, p.y, steps.indexOf(p.step), p.patience, p.path.length, p.wishes.length, p.child];
+        seen.push(JSON.parse(JSON.stringify([busy, drawn, crowd.counters.map((c) => [c.line.length, c.coming, c.outOfStock]), crowd.rides.map((r) => [phases.indexOf(r.phase), r.line.length, r.coming, r.seated, r.boarding, Math.sin(r.angle), r.wear, r.fixing, r.bonusRuns, crowd.openingLeft(r.id)]), crowd.visitors.map(v), backs.map((b) => [...b.stack]), log])));
+        log = [];
+      }
+    }
+    add('park_day', [script], seen);
   }
 }
 

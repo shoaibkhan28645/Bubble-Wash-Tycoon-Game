@@ -21,6 +21,8 @@ static var shop: Variant = _json("shop")
 static var crops: Dictionary = _json("crops")
 static var goods: Dictionary = crops.merged(_json("goods"))
 static var good_ids: Array = goods.keys()
+## The park's rides by kind: seats, how long one lasts, what a seat costs, its shape.
+static var rides: Dictionary = _json("rides")
 static var ranks: Variant = _json("ranks")
 ## The towns in the order they open: [{"id", "name", ...}].
 static var journey: Variant = _json("journey")
@@ -72,6 +74,17 @@ static func town_pads(id: String) -> Array:
 
 
 static var _other_pads := {}
+
+
+## The park's tables, worked out by the web game's own code (scripts/godot-tables.ts): {"solids", "tracks", "boatLoop",
+## "models"}. Read the first time they're wanted.
+static func park() -> Dictionary:
+	if _park.is_empty():
+		_park = _json("park")
+	return _park
+
+
+static var _park := {}
 
 
 ## A station kind's definition (stations.json); an error for a kind it doesn't have.

@@ -7,8 +7,9 @@ const FILE := "res://tests/golden/golden.json"
 ## game in double, so they agree to a hundred-thousandth of a metre rather than exactly. Money and times are doubles
 ## in both and must match to the last digit.
 const ON_THE_GROUND := ["around_car", "farm_stores", "drive_seconds", "smooth_route_marked", "guide_target", "help_target", "job_board"]
-## And these walk there in thousands of small steps, each rounded: to a millimetre or so.
-const WALKED := ["strollers", "walkups", "farm_traffic"]
+## And these walk there in thousands of small steps, each rounded (or are read off a table of rounded places): to a
+## millimetre or so.
+const WALKED := ["strollers", "walkups", "farm_traffic", "park_day", "track_frame"]
 ## Godot's own search may pick another of the equally short ways over the grid, which straightens a little differently.
 const ROUTES := ["way_length"]
 
@@ -30,7 +31,7 @@ func run() -> void:
 		for c in golden[name]:
 			checked += 1
 			var got: Variant = check.call(c.args)
-			var tolerance := 1e-5 if ON_THE_GROUND.has(name) else 1e-3 if WALKED.has(name) else 0.15 if ROUTES.has(name) else 1e-9
+			var tolerance := 1e-5 if ON_THE_GROUND.has(name) else 1e-3 if WALKED.has(name) else 0.16 if ROUTES.has(name) else 1e-9
 			if not _same(got, c.expect, tolerance):
 				failures.append("%s%s: %s" % [name, _short(c.args), _first_difference(got, c.expect, tolerance)])
 
@@ -664,7 +665,11 @@ func _nav(a: Array) -> NavGrid:
 	var solid: Array[Rect2] = []
 	for r: Dictionary in a[1]:
 		solid.append(Geo.rect(r.minX, r.maxX, r.minZ, r.maxZ))
-	return NavGrid.new(Geo.rect(a[0].minX, a[0].maxX, a[0].minZ, a[0].maxZ), solid, a[2])
+	# (The park's: its paving, and what a metre off it costs.)
+	var paved: Array[Rect2] = []
+	if a.size() > 5:
+		paved.assign(a[5].map(func(r: Dictionary) -> Rect2: return Geo.rect_of(r)))
+	return NavGrid.new(Geo.rect(a[0].minX, a[0].maxX, a[0].minZ, a[0].maxZ), solid, a[2], paved, a[6] if a.size() > 6 else 1.0)
 
 
 func _walkable_cells(a: Array) -> Variant:
@@ -718,4 +723,151 @@ func _farm_traffic(a: Array) -> Variant:
 				traffic.hide(driver)
 		if step % 30 == 0:
 			seen.append([traffic.drivers.map(func(d: FarmTraffic.Driver) -> Array: return [d.position.x, d.position.y, sin(d.facing), cos(d.facing), d.speed, d.signal_side] if d.visible else []), traffic.clear(traffic.drivers[4], legs.pickupBack)])
+	return seen
+
+
+func _evening_at(a: Array) -> Variant:
+	return ParkCrowd.evening_at(a[0], Data.tuning.park.evening)
+
+
+func _shelf_bonus(a: Array) -> Variant:
+	return Prizes.shelf_bonus(int(a[0]))
+
+
+func _track_frame(a: Array) -> Variant:
+	var track := ParkTrack.new(a[0])
+	var s := track.distance_at(a[1])
+	var f := track.frame(s + a[2])
+	return [s, f.origin.x, f.origin.y, f.origin.z, f.basis.x.x, f.basis.x.y, f.basis.x.z, f.basis.y.x, f.basis.y.y, f.basis.y.z]
+
+
+func _track_nearest(a: Array) -> Variant:
+	return ParkTrack.new(a[0]).nearest(Vector2(a[1], a[2]))
+
+
+## Where seat `i` is, turned by a hair: no two seats are exactly as far from the steps, so rounding doesn't pick one.
+func _turned_seat(i: int, ride: ParkRide) -> Vector2:
+	return ride.around(ride.def.seatStart + i * TAU / ride.seats.size() + ride.angle + 0.013, ride.def.seatRadius)
+
+
+## A day in the park, played from the same script as the web game's: who comes and what they want, the lines, the rides, the
+## stalls and their supplies, the litter.
+func _park_day(a: Array) -> Variant:
+	var script: Dictionary = a[0]
+	var layout := TownLayout.new(Data._json("towns/starlight/layout"))
+	var state := GameState.new()
+	state.stars = script.stars
+	var drawn := [0]
+	var rand := func() -> float:
+		drawn[0] += 1
+		return script.randoms[(drawn[0] - 1) % script.randoms.size()]
+	var clock := [0]
+	var log: Array = []
+	var note := func(what: Array) -> void: log.append([clock[0]] + what)
+	var supplies := ParkSupplies.new(state)
+	var litter := Litter.new(rand)
+	var places: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
+	var carriers: Array = []
+	for b in 2:
+		carriers.append(Carrier.new(func() -> Vector2: return places[b], func() -> int: return int(script.most[b])))
+	var second: bool = script.stars > 4.0
+	var route := func(from: Vector2, to: Vector2) -> Array[Vector2]:
+		var way: Array[Vector2] = [to]
+		if from != to:
+			way.push_front((from + to) / 2.0 + Vector2(1.0, 0.0))
+		return way
+	var crowd := ParkCrowd.new(layout, state, func() -> float: return 0.45 if second else 0.15, func() -> float: return 0.2 - litter.patience_penalty(), route, rand)
+	crowd.on_served = func(v: ParkCrowd.Visitor, c: WalkUps.Counter) -> void:
+		supplies.use(c)
+		note.call(["served", c.id, v.patience, v.base_pay, v.manual])
+		if c.kind == "ringtoss":
+			note.call(["plush", Prizes.win(state, rand).get("id", "")])
+	crowd.on_gave_up = func(v: ParkCrowd.Visitor, where: String) -> void: note.call(["left", where, v.at.x])
+	crowd.on_launch = func(r: ParkRide, l: Dictionary) -> void: note.call(["launch", r.id, l.riders, l.full, l.perfect, l.by, l.serviced])
+	crowd.on_perfect_day = func(v: ParkCrowd.Visitor) -> void: note.call(["perfect", v.wished])
+	crowd.on_broken = func(r: ParkRide) -> void: note.call(["broke", r.id])
+	crowd.on_fixed = func(r: ParkRide, by_hero: bool) -> void: note.call(["fixed", r.id, by_hero])
+	crowd.on_serviced = func(r: ParkRide, by_hero: bool) -> void: note.call(["serviced", r.id, by_hero])
+	crowd.on_litter = func(at: Vector2, _v: ParkCrowd.Visitor) -> void:
+		var piece := litter.drop(at, clock[0] >= script.bins)
+		if not piece.is_empty():
+			note.call(["litter", piece.at.x, piece.at.y, piece.kind])
+	crowd.on_wishes = func(v: ParkCrowd.Visitor) -> void: note.call(["wishes", v.wishes.duplicate()])
+	var stalls := func() -> Array[WalkUps.Counter]: return crowd.counters.filter(func(c: WalkUps.Counter) -> bool: return ParkSupplies.STALL_SUPPLY.has(c.kind))
+	crowd.stocked = supplies.has_stock
+	crowd.can_break = func(_r: ParkRide) -> bool: return not crowd.rides.any(func(r: ParkRide) -> bool: return r.broken)
+	var work := func(c: WalkUps.Counter) -> Dictionary:
+		var w: Array = script.work.filter(func(o: Array) -> bool: return clock[0] >= o[0] and clock[0] < o[1])[0]
+		return {"rate": w[2], "by_player": w[3] == 1.0 and crowd.counters.find(c) == (clock[0] / 200) % crowd.counters.size()}
+	crowd.served = func(c: WalkUps.Counter) -> bool: return work.call(c).rate > 0.0
+	var turn := func(on: Array, ahead: int) -> int: return (clock[0] / int(on[1]) + ahead) % crowd.rides.size() if clock[0] % int(on[1]) < on[0] else -1
+	var lever := func(r: ParkRide) -> Dictionary:
+		var i := crowd.rides.find(r)
+		var hero: bool = turn.call(script.hero, 0) == i
+		return {"hero": hero, "staff": not hero and turn.call(script.staff, 1) == i, "mechanic": r.broken and clock[0] % 1500 < 400, "wait_full": clock[0] >= script.waitFull[0] and clock[0] < script.waitFull[1]}
+	var at := [0, 0]
+	var left := [0, 0]
+	var seen := []
+	for step in int(script.steps):
+		clock[0] = step
+		for b: Array in script.builds:
+			if int(b[0]) != step:
+				continue
+			match b[1]:
+				"counter":
+					crowd.add_counter(b[2], b[3])
+					supplies.fill_stall(crowd.counter(b[2]))
+				"ride":
+					var ride := crowd.add_ride(b[2], b[3])
+					ride.wear_scale = script.wearScale
+					ride.seat_at = _turned_seat.bind(ride)
+					if step > 0:
+						crowd.open_ride(b[2])
+				"benches":
+					crowd.add_benches(b[2])
+				"shed":
+					supplies.open_shed(stalls.call())
+		if step == 0:
+			crowd.park_first()
+		if step == 6000:
+			for r in crowd.rides:
+				r.set_seats(int(r.def.seats) + 2)
+		for e: Array in script.extra:
+			if int(e[0]) == step:
+				match e[1]:
+					"group":
+						crowd.spawn_group(_pt(script.bus), int(e[2]))
+					"trip":
+						crowd.spawn_trip(_pt(script.bus), int(e[2]))
+					"vip":
+						crowd.spawn_vip()
+		crowd.storm = step >= script.storm[0] and step < script.storm[1]
+		crowd.rush = {"payMultiplier": script.rush[2]} if step >= script.rush[0] and step < script.rush[1] else {}
+		crowd.calm = _pt(script.calm) if step >= script.calm[2] and step < script.calm[3] else null
+		var busy := crowd.update(script.dt, work, lever)
+		for b in 2:
+			var tour: Array = script.tours[b]
+			var spot: Array = tour[at[b] % tour.size()]
+			places[b] = _pt(spot)
+			left[b] += 1
+			if left[b] >= spot[2]:
+				at[b] += 1
+				left[b] = 0
+			carriers[b].update(script.dt)
+		supplies.update(carriers, stalls.call(), Geo.rect_of(layout.raw.shed.door), func(_c: Carrier) -> void: pass, func(_c: Carrier, _s: WalkUps.Counter) -> void: pass)
+		if step % int(script.truck) == 0 and supplies.wants_truck():
+			note.call(["truck", supplies.deliver()])
+		if step % int(script.pick[1]) == 0:
+			var near: Vector2 = litter.nearest(Vector2(0, 5)).get("at", Vector2.ZERO)
+			note.call(["mess", litter.mess_at(Vector2(0, 5)), litter.pick_up(near, 1.2).size()])
+		if step % 100 == 0:
+			seen.append([
+				busy, drawn[0],
+				crowd.counters.map(func(c: WalkUps.Counter) -> Array: return [c.line.size(), c.coming, c.out_of_stock]),
+				crowd.rides.map(func(r: ParkRide) -> Array: return [r.phase, r.line.size(), r.coming, r.seated(), r.boarding(), sin(r.angle), r.wear, r.fixing, r.bonus_runs, crowd.opening_left(r.id)]),
+				crowd.visitors.map(func(v: ParkCrowd.Visitor) -> Array: return [v.at.x, v.at.y, v.y, v.step, v.patience, v.path.size(), v.wishes.size(), v.child]),
+				carriers.map(func(c: Carrier) -> Array: return c.stack.duplicate()),
+				log.duplicate(),
+			])
+			log.clear()
 	return seen

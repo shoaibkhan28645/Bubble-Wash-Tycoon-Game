@@ -3,7 +3,7 @@ extends RefCounted
 ## What every town's rules share, one frame at a time, with nothing drawn: the hero, the pads and upgrades, the cash
 ## piles, rush jobs, the story, missions and goals, the shop's boosts, the towns left behind earning, and the ground
 ## the hero may walk and the camera may show (the web game's src/core/view.ts LotView, core/meta.ts, core/town.ts,
-## core/hero.ts and core/jobs.ts). Each town's own rules (RoadsideRules: the car wash; FarmRules: Willowbrook) fill in
+## core/hero.ts and core/jobs.ts). Each town's own rules (RoadsideRules: the car wash; FarmRules: Willowbrook; ParkRules: Starlight Fun Park) fill in
 ## the functions below marked "The town's own". The scene calls step() each frame and draws what it finds here; the
 ## tests call it with a pretend joystick.
 
@@ -150,7 +150,7 @@ func _init(game_state: GameState, rand: Callable = randf) -> void:
 	layout = Data.layout
 	_fixed = Data.fixed_solids(layout)
 	walkable = layout.walk
-	cash = CashSystem.new(layout, Data.tuning.cash, state, fx)
+	cash = CashSystem.new(layout, _cash_tuning(), state, fx)
 	# Walk upgrades and perks add speed (and some only while carrying).
 	hero = HeroMotion.new(layout.player_start, Data.tuning.player, func() -> float: return Perks.boost_here(state, "walk") * (Perks.boost_here(state, "walkLoaded") if not hero_carry.stack.is_empty() else 1.0))
 	hero_carry = Carrier.new(func() -> Vector2: return hero.position, func() -> int: return int(Data.tuning.supplies.carryBase + Economy.level_step(Data.upgrades.kinds.carry, state.level("player.carry")) + Perks.here(state, "carry")))
@@ -186,6 +186,11 @@ func _init(game_state: GameState, rand: Callable = randf) -> void:
 ## The kind of town, for its rush jobs and missions: carWash, farm...
 func _kind() -> String:
 	return "carWash"
+
+
+## How the cash piles work here (tuning.json `cash`).
+func _cash_tuning() -> Dictionary:
+	return Data.tuning.cash
 
 
 ## Makes the town's own systems (the hero, the cash piles and the state are ready).
@@ -245,6 +250,16 @@ func _walls(_id: String) -> Array:
 
 ## Rush jobs may come (not in the town's tutorial).
 func _jobs_allowed() -> bool:
+	return true
+
+
+## No rush job is offered just now (a school trip is on).
+func _jobs_blocked() -> bool:
+	return false
+
+
+## Whether a rush job can be done at a spot now (a ride's working).
+func _job_usable(_def: Dictionary, _spot: Dictionary) -> bool:
 	return true
 
 
@@ -546,7 +561,8 @@ func _update_jobs(dt: float) -> void:
 		# Not in the tutorial; and everything waits while a panel's open (an upgrade pad's, a card).
 		"allowed": _jobs_allowed(),
 		"paused": _something_open() or upgrades.standing_on != "",
-		"blocked": false,
+		"blocked": _jobs_blocked(),
+		"usable": _job_usable,
 		"free": _job_spot_free,
 		"walk": _walk_length,
 	}

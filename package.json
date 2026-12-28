@@ -19,7 +19,7 @@
     "size": "node scripts/size.mjs",
     "models": "node scripts/compress-models.mjs",
     "pacing": "PACING_REPORT=1 vitest run tests/pacing.test.ts tests/farmPacing.test.ts tests/parkPacing.test.ts tests/journey.test.ts --silent=false",
-    "godot:sync": "node scripts/sync-godot.mjs",
+    "godot:sync": "node scripts/sync-godot.mjs && esbuild scripts/godot-tables.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.cache/godot-tables.mjs --define:import.meta.env={} --log-level=warning && node node_modules/.cache/godot-tables.mjs",
     "godot:scene": "node scripts/export-godot-scene.cjs",
     "godot:wardrobe": "node scripts/export-godot-wardrobe.cjs",
     "godot:golden": "esbuild scripts/godot-golden.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/godot-golden.mjs --define:import.meta.env={} --log-level=warning && node node_modules/.cache/godot-golden.mjs",
