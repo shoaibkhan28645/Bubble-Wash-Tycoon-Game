@@ -4,14 +4,20 @@
 // replace three.js's Lambert and Phong ones (no metal, fully rough), and the view (camera and light) goes in a JSON
 // file beside the model.
 //   npm run dev                      (in another terminal)
-//   node scripts/export-godot-scene.cjs [url] [out-name]
+//   node scripts/export-godot-scene.cjs [url] [out-name] [--save=file.json] [--only=name] [--cells=metres]
 //   npm run godot:sync               (writes its vertices as plain floats, as Godot needs)
+// `--save` starts the game from that save (another town); `--only` takes just the top-level group with an object of that
+// name in it (the land, without what the game puts on it); `--cells` bakes repeated objects into one mesh per square of
+// that many metres, instead of a mesh each (a farm's four hundred plants in thirty draws). Willowbrook:
+//   node scripts/export-godot-scene.cjs http://localhost:5190/ willowbrook_start --save=godot/tests/willowbrook_arrival.json --only=meadows --cells=18
 const { chromium } = require('playwright');
-const { mkdirSync, writeFileSync } = require('node:fs');
+const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 
-const url = process.argv[2] || 'http://localhost:5190/';
-const name = process.argv[3] || 'roadside_start';
+const options = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith('--')).map((a) => a.slice(2).split('=')));
+const plain = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const url = plain[0] || 'http://localhost:5190/';
+const name = plain[1] || 'roadside_start';
 const out = join(__dirname, '..', 'godot', 'exported');
 
 (async () => {
@@ -20,6 +26,7 @@ const out = join(__dirname, '..', 'godot', 'exported');
   const page = await browser.newPage({ viewport: { width: 360, height: 640 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
+  if (options.save) await page.addInitScript((save) => localStorage.setItem('bubble-wash-dev-save', save), readFileSync(options.save, 'utf8'));
   await page.goto(url, { waitUntil: 'load' });
   let ready = false;
   for (let i = 0; i < 240 && !ready; i++) {
@@ -28,13 +35,14 @@ const out = join(__dirname, '..', 'godot', 'exported');
   }
   if (!ready) throw new Error(`The game never finished loading at ${url}: ${errors.join('; ')}`);
 
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async ({ only, cells }) => {
     const THREE = await import('/node_modules/.vite/deps/three.js');
     const { GLTFExporter } = await import('/node_modules/three/examples/jsm/exporters/GLTFExporter.js');
     const { scene, camera } = window.mogul.game.stage;
     // Moving and passing things are the Godot game's own to draw.
     const moving = (o) => o.isLight || /^(person|car|cash|blob-shadows|box-shadows)$/.test(o.name) || /^(fx|carried):/.test(o.name);
-    const keep = scene.children.filter((o) => o.visible && !moving(o) && (o.isGroup || o.isMesh));
+    const keep = scene.children.filter((o) => o.visible && !moving(o) && (o.isGroup || o.isMesh) && (!only || o.getObjectByName(only)));
+    if (keep.length === 0) throw new Error(`Nothing to export${only ? `: no group has "${only}"` : ''}`);
     const exportRoot = new THREE.Group();
     exportRoot.name = 'scenery';
 
@@ -63,6 +71,35 @@ const out = join(__dirname, '..', 'godot', 'exported');
     };
     let meshes = 0;
     let expanded = 0;
+    /** Repeated objects baked together: "x,z" of the square and whether they cast a shadow -> their triangles. */
+    const squares = new Map();
+    const bake = (inst) => {
+      const { position, normal, color } = inst.geometry.attributes;
+      const index = inst.geometry.index;
+      const at = new THREE.Matrix4();
+      const turn = new THREE.Matrix3();
+      const v = new THREE.Vector3();
+      const tint = new THREE.Color();
+      inst.updateWorldMatrix(true, false);
+      for (let i = 0; i < inst.count; i++) {
+        inst.getMatrixAt(i, at);
+        at.premultiply(inst.matrixWorld);
+        turn.getNormalMatrix(at);
+        tint.copy(inst.material.color);
+        if (inst.instanceColor) tint.multiply(new THREE.Color().fromArray(inst.instanceColor.array, i * 3));
+        const key = `${Math.floor(at.elements[12] / cells)},${Math.floor(at.elements[14] / cells)}${inst.castShadow ? '' : ':flat'}`;
+        if (!squares.has(key)) squares.set(key, { positions: [], normals: [], colors: [], indices: [] });
+        const square = squares.get(key);
+        const first = square.positions.length / 3;
+        // (The getters turn the models' packed whole numbers back into metres.)
+        for (let k = 0; k < position.count; k++) {
+          square.positions.push(...v.fromBufferAttribute(position, k).applyMatrix4(at).toArray());
+          square.normals.push(...v.fromBufferAttribute(normal, k).applyMatrix3(turn).normalize().toArray());
+          square.colors.push(tint.r * (color ? color.getX(k) : 1), tint.g * (color ? color.getY(k) : 1), tint.b * (color ? color.getZ(k) : 1));
+        }
+        for (let k = 0; k < (index ? index.count : position.count); k++) square.indices.push(first + (index ? index.getX(k) : k));
+      }
+    };
     for (const object of keep) {
       const copy = object.clone(true);
       // Instanced meshes become one mesh per instance (Godot's importer doesn't read glTF instancing).
@@ -71,6 +108,11 @@ const out = join(__dirname, '..', 'godot', 'exported');
         if (n.isInstancedMesh) instanced.push(n);
       });
       for (const inst of instanced) {
+        if (cells && !Array.isArray(inst.material) && !inst.material.map) {
+          bake(inst);
+          inst.parent.remove(inst);
+          continue;
+        }
         const group = new THREE.Group();
         group.name = inst.name || 'instances';
         group.position.copy(inst.position);
@@ -106,6 +148,18 @@ const out = join(__dirname, '..', 'godot', 'exported');
       });
       exportRoot.add(copy);
     }
+    const painted = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0, roughness: 1 });
+    for (const [key, square] of squares) {
+      const geometry = new THREE.BufferGeometry();
+      for (const [attribute, values] of [['position', square.positions], ['normal', square.normals], ['color', square.colors]]) {
+        geometry.setAttribute(attribute, new THREE.Float32BufferAttribute(values, 3));
+      }
+      geometry.setIndex(square.indices);
+      const mesh = new THREE.Mesh(geometry, painted);
+      mesh.name = `plants:${key}`;
+      exportRoot.add(mesh);
+      meshes++;
+    }
 
     const glb = await new GLTFExporter().parseAsync(exportRoot, { binary: true, onlyVisible: true });
     const bytes = new Uint8Array(glb);
@@ -123,13 +177,13 @@ const out = join(__dirname, '..', 'godot', 'exported');
       background: scene.fog ? hex(scene.fog.color) : null,
       fog: scene.fog ? { near: scene.fog.near, far: scene.fog.far } : null,
     };
-    return { glb: btoa(binary), view, kept: keep.map((o) => o.name || o.type), meshes, expanded, materials: materials.size };
-  });
+    return { glb: btoa(binary), view, kept: keep.map((o) => o.name || o.type), meshes, expanded, squares: squares.size, materials: materials.size };
+  }, { only: options.only ?? '', cells: Number(options.cells ?? 0) });
 
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, `${name}.glb`), Buffer.from(result.glb, 'base64'));
   writeFileSync(join(out, `${name}.json`), JSON.stringify(result.view, null, 2) + '\n');
-  console.log(`Exported ${result.kept.join(', ')}: ${result.meshes} meshes (${result.expanded} from instances), ${result.materials} materials -> godot/exported/${name}.glb`);
+  console.log(`Exported ${result.kept.join(', ')}: ${result.meshes} meshes (${result.expanded} from instances, ${result.squares} squares of plants), ${result.materials} materials -> godot/exported/${name}.glb`);
   if (errors.length) console.log('Page errors:', errors);
   await browser.close();
 })().catch((error) => {
