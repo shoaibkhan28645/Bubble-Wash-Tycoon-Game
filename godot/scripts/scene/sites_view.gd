@@ -10,13 +10,13 @@ const WHITE := "#f6f8fb"
 const RED := "#ff5c6c"
 const DARK := "#3b4a5e"
 
-var _rules: RoadsideRules
+var _rules: TownRules
 var _labels: WorldLabels
 ## Pad id -> {"node": MeshInstance3D, "pin": Pin, "pill": UiPill}.
 var _sites := {}
 
 
-func _init(rules: RoadsideRules, labels: WorldLabels) -> void:
+func _init(rules: TownRules, labels: WorldLabels) -> void:
 	_rules = rules
 	_labels = labels
 

@@ -25,23 +25,28 @@ const TEXT := {
 const WAITING_TEXT := {"bay": "guideWash", "pump": "guideFuel", "counter": "guideTill"}
 
 
-## The first helper (the car wash's washer) is hired: no ads before.
+## A pad is built, here or in a town left behind.
+static func _built_anywhere(state: GameState, id: String) -> bool:
+	return state.unlocked.has(id) or state.towns.values().any(func(t: Dictionary) -> bool: return (t.get("unlocked", []) as Array).has(id))
+
+
+## The first helper (the car wash's washer) is hired, here or in a town left behind: no ads before.
 static func first_helper_hired(state: GameState) -> bool:
-	return state.unlocked.has("washer")
+	return _built_anywhere(state, "washer")
 
 
 ## Whether a side button is out (src/systems/guide.ts sideButtonOpen): opened by a pad built in any town; the ones
 ## that play an ad not in a new player's first minutes.
 static func side_button_open(state: GameState, action: String) -> bool:
 	var after: Variant = Data.tuning.onboarding.sideButtons.get(action)
-	if after != null and not state.unlocked.has(after) and not state.towns.values().any(func(t: Dictionary) -> bool: return (t.get("unlocked", []) as Array).has(after)):
+	if after != null and not _built_anywhere(state, after):
 		return false
 	return action in ["calendar", "missions", "shelf", "shop", "tower", "discard"] or state.play_seconds >= Data.tuning.onboarding.adsAfterSeconds
 
 
-## The tutorial runs until the fuel attendant is hired.
+## The tutorial runs until the fuel attendant is hired (for a hero who's moved on, in the car wash left behind).
 static func tutorial_active(state: GameState) -> bool:
-	return not state.unlocked.has(TUTORIAL_ENDS_WITH)
+	return not _built_anywhere(state, TUTORIAL_ENDS_WITH)
 
 
 ## The tutorial's step. `view`: {"first_car", "pile", "pile_cash", "pile_cap", "pad": {"at", "owed"} or {},

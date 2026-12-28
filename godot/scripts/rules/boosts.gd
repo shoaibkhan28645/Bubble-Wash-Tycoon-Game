@@ -7,6 +7,7 @@ extends RefCounted
 const KINDS := ["speed", "convoy", "refill", "build", "finish"]
 
 var _state: GameState
+## Null in a town without cars (no convoy) or station supplies (no refill).
 var _arrivals: Arrivals
 var _supplies: Supplies
 var _pads: PadSystem
@@ -32,7 +33,7 @@ func update(dt: float) -> void:
 	_refill_check -= dt
 	if _refill_check <= 0.0:
 		_refill_check = REFILL_CHECK_SECONDS
-		if _supplies.any_empty():
+		if _supplies != null and _supplies.any_empty():
 			_refill_until = _clock + REFILL_LINGER_SECONDS
 
 
@@ -51,8 +52,10 @@ func wanted(kind: String) -> bool:
 	return true
 
 
-## Whether the shop lists it yet.
+## Whether the shop lists it yet (and this town has something for it to do).
 func out(kind: String) -> bool:
+	if (kind == "convoy" and _arrivals == null) or (kind == "refill" and _supplies == null):
+		return false
 	return Guide.side_button_open(_state, kind)
 
 
@@ -85,10 +88,12 @@ func left(kind: String) -> float:
 ## Whether it can be used right now: it isn't running or waiting, and there's something for it to do.
 func ready(kind: String) -> bool:
 	match kind:
-		"speed", "convoy":
+		"speed":
 			return left(kind) <= 0.0
+		"convoy":
+			return _arrivals != null and left(kind) <= 0.0
 		"refill":
-			return _supplies.any_short()
+			return _supplies != null and _supplies.any_short()
 		"build":
 			return building() != ""
 	return _pads.nearly_affordable(Data.ads.finishPad.fraction)

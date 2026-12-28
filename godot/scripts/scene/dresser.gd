@@ -28,7 +28,7 @@ var game_camera: Camera3D
 var close_up := CloseUp.new()
 var posing := false
 var facing := 0.0
-var _rules: RoadsideRules
+var _rules: TownRules
 var _look: Look
 var _hero: PersonView
 var _particles: Particles
@@ -51,7 +51,7 @@ var _title: UiPill
 var _title_pin: WorldLabels.Pin
 
 
-func _init(rules: RoadsideRules, hero: PersonView, look: Look, particles: Particles, labels: WorldLabels) -> void:
+func _init(rules: TownRules, hero: PersonView, look: Look, particles: Particles, labels: WorldLabels) -> void:
 	_rules = rules
 	_hero = hero
 	_look = look

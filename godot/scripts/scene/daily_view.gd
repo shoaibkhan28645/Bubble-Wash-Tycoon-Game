@@ -5,7 +5,7 @@ extends Control
 ## carries, each with a badge when something's waiting, and the two pop-ups the daily ones open: seven day tiles (today's to claim, day 7 a chest), and the three missions with their progress.
 
 ## Rules for the buttons and claiming: an object with `state`, `claim_calendar()`, `claim_mission(i)`, `calendar_offer`.
-var _rules: RoadsideRules
+var _rules: TownRules
 ## The shop's button was tapped.
 var on_shop: Callable = func() -> void: pass
 ## A boost's button was tapped (its kind).
@@ -34,7 +34,7 @@ var _time := 0.0
 
 
 ## `today() -> String`: the local date; `sheets`: where its pop-ups open.
-func _init(rules: RoadsideRules, today: Callable, sheets: Sheet.Layer) -> void:
+func _init(rules: TownRules, today: Callable, sheets: Sheet.Layer) -> void:
 	_rules = rules
 	_today = today
 	set_anchors_preset(Control.PRESET_FULL_RECT)

@@ -17,7 +17,8 @@ var rush_left := 0.0
 var _town: String
 var _data: Dictionary
 var _state: GameState
-var _arrivals: Arrivals
+## Whoever brings the customers (Arrivals, or a farm's WalkUps): its `rate_factor` and `rush` are set here.
+var _arrivals: Variant
 ## (name) -> void: records a flag and saves.
 var _flag: Callable
 ## (seconds) -> void: the gift's double speed; () -> void: the empire map.
@@ -28,7 +29,7 @@ var _busy: Callable
 var _timer := 0.0
 
 
-func _init(town: String, data: Dictionary, state: GameState, arrivals: Arrivals, flag: Callable, boost: Callable, map: Callable = func() -> void: pass, busy: Callable = func() -> bool: return false) -> void:
+func _init(town: String, data: Dictionary, state: GameState, arrivals: Variant, flag: Callable, boost: Callable, map: Callable = func() -> void: pass, busy: Callable = func() -> bool: return false) -> void:
 	_town = town
 	_data = data
 	_state = state

@@ -28,7 +28,7 @@ const BEAM := Color("#ffd24a")
 
 static var _meshes := {}
 
-var _rules: RoadsideRules
+var _rules: TownRules
 var _labels: WorldLabels
 var _look: Look
 var _marker := Node3D.new()
@@ -52,7 +52,7 @@ var _people := 0
 var _time := 0.0
 
 
-func _init(rules: RoadsideRules, labels: WorldLabels, look: Look) -> void:
+func _init(rules: TownRules, labels: WorldLabels, look: Look) -> void:
 	_rules = rules
 	_labels = labels
 	_look = look

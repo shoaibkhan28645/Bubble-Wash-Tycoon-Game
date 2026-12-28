@@ -39,7 +39,7 @@ const RIM := 3.0
 ## the window is (screen units; zero while nothing's shown in it).
 var close_up: Texture2D
 var on_view: Callable = func(_open: bool, _size: Vector2) -> void: pass
-var _rules: RoadsideRules
+var _rules: TownRules
 var _dresser: Dresser
 var _state: GameState
 var _tab := "today"
@@ -94,7 +94,7 @@ var _live: Array[Callable] = []
 var _live_in := 0.0
 
 
-func _init(rules: RoadsideRules, dresser: Dresser, sheets: Sheet.Layer) -> void:
+func _init(rules: TownRules, dresser: Dresser, sheets: Sheet.Layer) -> void:
 	_rules = rules
 	_state = rules.state
 	_dresser = dresser
