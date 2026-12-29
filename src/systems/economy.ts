@@ -101,6 +101,19 @@ export function money(amount: number): string {
 
 // ---- Upgrades ------------------------------------------------------------
 
+/** What brings an upgrade spot (and what's upgraded there) when it isn't the pad of its own name. */
+const UPGRADES_COME_WITH: Record<string, string> = {
+  // The staff room opens once the register is built (minute 2).
+  staffRoom: 'register',
+  // Mogul Air's come with its office.
+  mogul: 'mogulair',
+};
+
+/** The pad that brings an upgrade spot, or whatever's upgraded there ("gate1", "mogul"). */
+export function upgradesComeWith(id: string): string {
+  return UPGRADES_COME_WITH[id] ?? id;
+}
+
 /**
  * How an upgrade target's prices scale (upgrades.json `costScale`). The
  * hero's own upgrades are bought again in every town, priced for that town

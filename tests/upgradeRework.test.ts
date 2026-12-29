@@ -7,11 +7,13 @@ import { backgroundIncome, steadyRate } from '../src/core/empire';
 import { newGame, newTownState } from '../src/core/gameState';
 import { REMOVED_UPGRADES } from '../src/core/migrate';
 import { STARLIGHT } from '../src/core/starlight';
+import { SKYPORT } from '../src/core/skyport';
 import { ROADSIDE } from '../src/core/towns';
 import { WILLOWBROOK } from '../src/core/willowbrook';
-import { gameJourney, playJourney } from '../src/sim/journey';
+import { gameJourney, playJourney, upgradesOnOffer } from '../src/sim/journey';
+import { upgradesComeWith } from '../src/systems/economy';
 
-const TOWNS = [ROADSIDE, WILLOWBROOK, STARLIGHT];
+const TOWNS = [ROADSIDE, WILLOWBROOK, STARLIGHT, SKYPORT];
 
 describe('upgrade pads', () => {
   it('each have a list of their own, the Mini-Mart its checkout and clerk', () => {
@@ -20,6 +22,26 @@ describe('upgrade pads', () => {
     }
     expect(UPGRADES.panels.mart).toEqual(['mart.speed', 'clerk.staffSpeed']);
     expect(UPGRADES.panels.mart).not.toContain('pump1.speed');
+  });
+
+  it('come out with a pad the town really has, and so does everything on their lists', () => {
+    for (const town of TOWNS) {
+      const pads = new Set(town.pads.map((p) => p.id));
+      for (const spot of Object.keys(town.layout.upgradePads)) {
+        expect(pads, `${town.id} ${spot}`).toContain(upgradesComeWith(spot));
+        for (const key of UPGRADES.panels[spot] ?? []) {
+          const target = key.split('.')[0]!;
+          if (target !== 'player') expect(pads, `${town.id} ${key}`).toContain(upgradesComeWith(target));
+        }
+      }
+    }
+  });
+
+  it("offer Mogul Air's faster trips and fares once its office is built, not before", () => {
+    const before = new Set(SKYPORT.pads.slice(0, SKYPORT.pads.findIndex((p) => p.id === 'mogulair')).map((p) => p.id));
+    const mogul = (unlocked: Set<string>): string[] => upgradesOnOffer(SKYPORT, unlocked).filter((k) => k.startsWith('mogul.'));
+    expect(mogul(before)).toEqual([]);
+    expect(mogul(new Set([...before, 'mogulair']))).toEqual(['mogul.speed', 'mogul.price']);
   });
 
   it('no longer offer walk speed, or quality anywhere but the wash itself', () => {

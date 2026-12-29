@@ -1533,6 +1533,8 @@ export function createSkyportGame(
     sorter.root.position.set(layout.sorter.at.x, 0, layout.sorter.at.z);
     show(sorter.root, animate);
     solids.push(around(layout.sorter.at, 1.45, 1.3));
+    // (Cases on the hero's back go to the sorter too: nobody else puts cases aboard from now on.)
+    for (const item of [...heroCarry.stack]) if (isCase(item) && heroCarry.remove(item)) beltCases.push(item);
     for (const gate of gates) addLoader(gate, animate);
   };
   /** The sorter puts a gate's cases aboard (its own colour, or a golden one) from the belt; true while it is. */
@@ -3300,15 +3302,14 @@ export function createSkyportGame(
     if (!built('handler')) {
       const dry = parked.find((x) => x.flight.needsFuel && x.flight.fuel < 1 && !fueler);
       if (dry) return { at: dry.gate.spot.fuelSpot, text: 'guideFuelPlane' };
-      const light = parked.find((x) => x.flight.cases < x.flight.needsCases);
-      if (light) {
-        const own = heroCarry.stack.some((item) => caseFits(item, light.gate.key));
-        if (own) return { at: light.gate.spot.hold, text: 'guideHold' };
-        // (Carrying another gate's cases: to that gate's hold first.)
-        const other = parked.find((x) => x.flight.cases < x.flight.needsCases && heroCarry.stack.some((item) => caseFits(item, x.gate.key)));
-        if (other) return { at: other.gate.spot.hold, text: 'guideHold' };
-        if (beltCases.length > 0) return { at: layout.belt.side, text: 'guideBelt' };
-      }
+    }
+    if (!sorter) {
+      const light = parked.filter((x) => x.flight.cases < x.flight.needsCases);
+      // Cases on the hero's back: to the hold they fit. (Said even once there's a handler: they're picked up just by
+      // walking past the cart, and the plane they belong to can't leave without them.)
+      const own = light.find((x) => heroCarry.stack.some((item) => caseFits(item, x.gate.key)));
+      if (own) return { at: own.gate.spot.hold, text: 'guideHold' };
+      if (light.length > 0 && !built('handler') && beltCases.length > 0) return { at: layout.belt.side, text: 'guideBelt' };
     }
     // A jet in the wash, the first few times: the controls make it quicker.
     if (wash && layout.jetwash && (state.counts.washes ?? 0) < 3 && !near(player.position, layout.jetwash.control, 1.1)) return { at: layout.jetwash.control, text: 'guideJetWash' };
@@ -3536,8 +3537,9 @@ export function createSkyportGame(
     pads.update(dt, player.position);
     upgrades.update(dt, player.position);
     heroCarry.update(dt, player.isMoving);
-    // Cases off the cart onto the hero's back.
-    if (belt && beltCases.length > 0 && !heroCarry.full && heroCarry.timer <= 0 && insideRect(player.position, layout.belt.pick)) {
+    // Cases off the cart onto the hero's back. (Not once there's a sorter: only it loads them then, and a plane would
+    // wait for good for the ones carried off.)
+    if (belt && !sorter && beltCases.length > 0 && !heroCarry.full && heroCarry.timer <= 0 && insideRect(player.position, layout.belt.pick)) {
       heroCarry.push(beltCases.shift()!);
       heroCarry.timer = AIRPORT.bags.handSeconds;
       sound.play('pick');

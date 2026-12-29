@@ -25,7 +25,7 @@
 // Contracts, ads and tips for perfect launches are left out.
 import { CONTRACTS, JOBS, TUNING, UPGRADES, type PadDef } from '../core/config';
 import type { ParkTown, TownDef } from '../core/towns';
-import { upgradeCost, upgradeScale } from '../systems/economy';
+import { upgradeCost, upgradesComeWith, upgradeScale } from '../systems/economy';
 import { basePay, secondsToNext, streakMultiplier } from '../systems/jobs';
 import { FARM_PACING, farmIncomePerSecond } from './farmPacing';
 import { DEFAULT_PACING, incomePerSecond, type Levels } from './pacing';
@@ -107,17 +107,15 @@ export interface JourneyLeg {
 const AWAY_AFTER_SECONDS = 30 * 60;
 /** The bot buys an upgrade once it costs no more than this share of the next pad. */
 export const UPGRADE_SHARE = 0.25;
-/** The staff room's upgrade pad comes with the register, every other pad with its own station. */
-const PAD_AFTER: Record<string, string> = { staffRoom: 'register' };
 
 /** The upgrades on offer in a town with what's built: every row of every upgrade pad that's out. */
 export function upgradesOnOffer(town: TownDef, unlocked: ReadonlySet<string>): string[] {
   const keys: string[] = [];
   for (const padId of Object.keys(town.layout.upgradePads ?? {})) {
-    if (!unlocked.has(PAD_AFTER[padId] ?? padId)) continue;
+    if (!unlocked.has(upgradesComeWith(padId))) continue;
     for (const key of UPGRADES.panels[padId] ?? []) {
       const target = key.split('.')[0]!;
-      if ((target === 'player' || unlocked.has(target)) && !keys.includes(key)) keys.push(key);
+      if ((target === 'player' || unlocked.has(upgradesComeWith(target))) && !keys.includes(key)) keys.push(key);
     }
   }
   return keys;

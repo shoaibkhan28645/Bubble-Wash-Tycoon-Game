@@ -6,7 +6,7 @@ import type { Particles } from '../render/effects/particles';
 import { PadModel } from '../render/models/padModel';
 import type { UpgradePanel, UpgradeRow } from '../ui/upgradePanel';
 import type { WorldLabels } from '../ui/worldLabels';
-import { upgradeCost, upgradeScale } from './economy';
+import { upgradeCost, upgradesComeWith, upgradeScale } from './economy';
 
 const TITLES: Record<string, string> = {
   bay1: 'Hand wash bay 1',
@@ -82,9 +82,6 @@ const STAFF_NAMES: Record<string, string> = {
   cargocrew: 'Cargo crew',
   engineer: 'Mechanic',
 };
-/** The staff room opens once the register is built (minute 2). */
-const STAFF_ROOM_AFTER = 'register';
-
 /** The hero's own upgrades (keys "player.*"): their price follows the town they're bought in. */
 /** Cost of the next level of an upgrade key like "bay1.speed" (in `townId`, the town being played by default). */
 export function costOf(key: string, level: number, townId: string = town().id): number {
@@ -183,7 +180,7 @@ export class UpgradePads {
   }
 
   private targetExists(target: string): boolean {
-    return target === 'player' || this.state.unlocked.includes(target);
+    return target === 'player' || this.state.unlocked.includes(upgradesComeWith(target));
   }
 
   /** Shows a pad once its station is built (the staff room after the register), none until the second bay (one thing at a time). */
@@ -191,7 +188,7 @@ export class UpgradePads {
     if (!this.state.unlocked.includes(this.upgradesAfter)) return;
     for (const id of Object.keys(this.layout.upgradePads)) {
       if (this.pads.has(id)) continue;
-      const needs = id === 'staffRoom' ? STAFF_ROOM_AFTER : id;
+      const needs = upgradesComeWith(id);
       if (!this.state.unlocked.includes(needs) || !town().pads.some((p) => p.id === needs)) continue;
       const at = this.layout.upgradePads[id]!;
       const pad = new PadModel(1.5, 0x6cc4ff);
