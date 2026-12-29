@@ -1,8 +1,8 @@
 // The Android version's exit tests: the autopilot plays sixteen games of a town (tests/town_run.gd, a seed each, on a
 // fake clock), and buys each pad, on average, within 10% of when the web game's bot does (tests/web_bot_times.json).
 // The same seeds always play the same games, so it only changes when the game does.
-// npm run godot:pads [-- [roadside|willowbrook|starlight|skyport] <outDir>]     needs `godot` on the path (or GODOT=<path>); on four
-// cores about 15 minutes for Roadside and 10 for Willowbrook.
+// npm run godot:pads [-- [roadside|willowbrook|starlight|skyport] <outDir>]     needs `godot` on the path (or GODOT=<path>); on
+// four cores about 15 minutes for Roadside, 10 for Willowbrook, 5 for Starlight and 12 for Skyport.
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';

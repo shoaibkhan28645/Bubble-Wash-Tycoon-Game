@@ -294,6 +294,11 @@ func move(dt: float) -> Vector2:
 	return dir * slow
 
 
+## How long till it first taps the screen (seconds).
+func first_tap(seconds: float) -> void:
+	_tap_in = seconds
+
+
 ## Taps the screen as the web bot does: after a second of play, up to 4 taps a tenth of a second apart, until there's
 ## nothing to tap.
 func _tap(dt: float) -> void:

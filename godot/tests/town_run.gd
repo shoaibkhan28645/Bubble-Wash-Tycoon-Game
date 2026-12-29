@@ -43,7 +43,15 @@ func _init() -> void:
 		WallClock.fake = state.saved_at
 	var rules := Empire.open_town(state)
 	var pilot := Autopilot.new(rules)
-	var t := 0.0
+	# No two of the web bot's games start in step: the page's first frame is as long as it is, and the bot takes over some
+	# 0.15-0.2 s in and first taps the screen 1.15 s later (measured in its games). It decides which upgrade panels it
+	# catches open in the first minutes, and with every game starting on the beat, sixteen were as good as four.
+	var t := randf() * DT
+	rules.step(t, Vector2.ZERO)
+	for i in randi_range(3, 4):
+		rules.step(DT, Vector2.ZERO)
+		t += DT
+	pilot.first_tap(1.15)
 	# Bought: paid for (its building may still be going up), as the web bot counts it.
 	var known := {}
 	for id in state.unlocked:
