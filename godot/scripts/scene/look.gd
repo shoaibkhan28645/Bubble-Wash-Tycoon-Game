@@ -10,6 +10,9 @@ const GROUND_SHARE := 0.1
 ## Godot light energy per unit of three.js light intensity, measured by matching renders of the same view.
 const SUN_SCALE := 1.0 / 6.0
 const SKY_SCALE := 2.0 / 15.0
+## The web game mixes its fog into the finished picture; Godot does as light, once for the sky's and once more for the sun's,
+## which comes out much thicker. Coming on later makes up for it (worked out from both, and compared in Skyport's fog).
+const FOG_CURVE := 2.5
 ## How dark the sun's shadows are: Godot adds the sunlight on top of the rest in the colours' own scale, so a full shadow
 ## came out far darker than the web game's (0.46 of the ground's paint against 0.68).
 const SHADOW := 0.9
@@ -75,6 +78,7 @@ func light(view: Dictionary, world: WorldEnvironment) -> void:
 		e.fog_light_color = Color(view.background)
 		e.fog_depth_begin = view.fog.near
 		e.fog_depth_end = view.fog.far
+		e.fog_depth_curve = FOG_CURVE
 	world.environment = e
 	_air = e
 	for setting in pick:

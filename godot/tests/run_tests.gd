@@ -15,6 +15,7 @@ extends SceneTree
 ##  - purchases: a payment pays once whatever goes wrong, and "no ads" does what it says.
 ##  - cases: at the airport, cases the hero walked off with still get to their plane once a ground handler's hired, and
 ##    go to the bag sorter once there is one (or that plane never leaves, and the hall fills up behind it).
+##  - words: every text the scripts name by its key has words (one without would show its key to the player).
 ##  - passing: traffic along Main Street drives the whole way through, both ways, and only comes on where there's room.
 
 const DT := 1.0 / 30.0
@@ -38,6 +39,7 @@ func _init() -> void:
 	failures.append_array(_purchases())
 	failures.append_array(_passing())
 	failures.append_array(_cases())
+	failures.append_array(_words())
 	failures.append_array(errors.found())
 	for f in failures:
 		printerr("FAIL ", f)
@@ -652,4 +654,31 @@ func _cases() -> Array[String]:
 		out.append("cases: the hero still has %s once the sorter's in" % [air.hero_carry.stack])
 	Data.use_town("roadside")
 	print("cases: carried ones get to their plane, or to the sorter")
+	return out
+
+
+func _words() -> Array[String]:
+	var out: Array[String] = []
+	# What's asked for by its whole key (one built from two parts ends in "_"), and what the pointing hand says.
+	var named := RegEx.create_from_string("Words\\.t\\(\"(\\w+)\"|\"(guide[A-Z]\\w*)\"")
+	var found := {}
+	for path in _scripts("res://scripts"):
+		for m in named.search_all(FileAccess.get_file_as_string(path)):
+			found[m.get_string(1) + m.get_string(2)] = path
+	for key: String in found:
+		if not key.ends_with("_") and Words.t(key) == key:
+			out.append("words: %s has none (%s)" % [key, found[key]])
+	if found.size() < 100:
+		out.append("words: only %d keys found in the scripts" % found.size())
+	print("words: %d texts" % found.size())
+	return out
+
+
+func _scripts(folder: String) -> PackedStringArray:
+	var out: PackedStringArray = []
+	for name in DirAccess.get_files_at(folder):
+		if name.ends_with(".gd"):
+			out.append(folder.path_join(name))
+	for name in DirAccess.get_directories_at(folder):
+		out.append_array(_scripts(folder.path_join(name)))
 	return out

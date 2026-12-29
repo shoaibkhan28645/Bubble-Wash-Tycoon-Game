@@ -311,4 +311,4 @@ func _update_guide() -> void:
 	_words_pin.offset = Vector2(0, -40 * UiTheme.PX)
 	if hint.text != _shown_text:
 		_shown_text = hint.text
-		_words.text = Guide.TEXT.get(hint.text, hint.text)
+		_words.text = Words.t(hint.text)
